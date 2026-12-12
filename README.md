@@ -72,6 +72,26 @@ followed. Crowd, Find and `radio` playlists have no prefix and are never
 refilled. Sound groups stay stable between runs, so their names rarely change. Reports go to
 `data/reports/`.
 
+## foobar2000 panel
+
+`foobar/mined-playlists-panel.js` is a JScript Panel 3 script (foobar2000 2.x,
+64-bit) that lists the playlist folder in a panel. Click a playlist to open it
+in foobar (or switch to it). Playlists opened from the panel are reloaded when
+their file changes (e.g. after `update`), and `~ ` ones are closed when their
+file disappears; other foobar playlists are never touched. Right-click: open all
+`~ ` playlists, refresh, close the ones it opened.
+
+Setup: enable layout editing (View > Layout), add a **JScript Panel 3** element,
+right-click it > Configure, and replace the script with:
+
+    // ==PREPROCESSOR==
+    // @name "Mined playlists"
+    // @import "%fb2k_component_path%helpers.txt"
+    // @import "C:\path\to\playlist-miner\foobar\mined-playlists-panel.js"
+    // ==/PREPROCESSOR==
+
+The folder is the panel property `MINED.FOLDER`.
+
 ## Removing it
 
 A `mine` PowerShell function calling `mine.cmd` saves typing:
