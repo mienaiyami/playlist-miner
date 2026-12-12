@@ -112,7 +112,8 @@ def lookup_by_name(entries: list[dict]) -> None:
     for i in range(0, len(todo), 50):
         batch = todo[i : i + 50]
         res = http_json(f"{LB}/metadata/lookup/", {"recordings": [{"artist_name": e["artist"], "recording_name": e["title"]}
-                                                                   for e in batch]}, min_gap=0.5, ttl=30 * 86400, quiet=True)
+                                                                   for e in batch]}, min_gap=0.5, ttl=30 * 86400, quiet=True,
+                        auth=True)  # the only call that needs the token
         for r in res if isinstance(res, list) else []:
             # Each result echoes the request's position in "index"; unmatched ones have no MBID.
             if isinstance(r, dict) and r.get("recording_mbid") and isinstance(r.get("index"), int) and r["index"] < len(batch):

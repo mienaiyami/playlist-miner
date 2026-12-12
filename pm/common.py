@@ -157,9 +157,25 @@ def kv_set(con, key, value):
 _last_call: dict[str, float] = {}
 
 
-def http_json(url: str, body: dict | None = None, min_gap: float = 0.2, ttl: int = HTTP_TTL, quiet: bool = False):
+def _respect_rate_limit(host: str, headers) -> None:
+    """ListenBrainz-style X-RateLimit headers: when few requests are left in the
+    window, wait for it to reset instead of running into HTTP 429."""
+    try:
+        remaining = int(headers.get("X-RateLimit-Remaining", ""))
+        reset_in = float(headers.get("X-RateLimit-Reset-In", "") or 0)
+    except ValueError:
+        return
+    if remaining <= 5 and reset_in > 0:
+        time.sleep(min(reset_in, 30) + 0.5)
+
+
+def http_json(url: str, body: dict | None = None, min_gap: float = 0.2, ttl: int = HTTP_TTL, quiet: bool = False,
+              auth: bool = False):
     """GET (or POST JSON) with a disk cache and a per-host delay; None on failure.
-    quiet: don't print failures (for optional lookups)."""
+    quiet: don't print failures (for optional lookups).
+    auth: send the ListenBrainz token. Only for endpoints that require it: LB
+    counts token requests against the user's own allowance, which the scrobbler
+    shares, while anonymous requests count against the IP address."""
     cache_dir = DATA / "http"
     cache_dir.mkdir(parents=True, exist_ok=True)
     raw_key = url + (json.dumps(body, sort_keys=True) if body else "")
@@ -174,18 +190,25 @@ def http_json(url: str, body: dict | None = None, min_gap: float = 0.2, ttl: int
             time.sleep(wait)
         try:
             headers = {"User-Agent": USER_AGENT, "Content-Type": "application/json"}
-            if LB_TOKEN and host == "api.listenbrainz.org":
+            if auth and LB_TOKEN and host == "api.listenbrainz.org":
                 headers["Authorization"] = f"Token {LB_TOKEN}"
             req = urllib.request.Request(url, data=json.dumps(body).encode() if body else None, headers=headers)
             with urllib.request.urlopen(req, timeout=60) as r:
                 _last_call[host] = time.time()
+                _respect_rate_limit(host, r.headers)
                 if r.status == 204:
                     return None
                 data = json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             _last_call[host] = time.time()
             if e.code in (429, 502, 503) and attempt < 3:
-                time.sleep(5 * (attempt + 1))
+                # Prefer the server's own hint for how long to wait.
+                hint = e.headers.get("Retry-After") or e.headers.get("X-RateLimit-Reset-In") if e.headers else None
+                try:
+                    delay = min(float(hint), 60) + 0.5 if hint else 5 * (attempt + 1)
+                except ValueError:
+                    delay = 5 * (attempt + 1)
+                time.sleep(delay)
                 continue
             if not quiet:
                 print(f"  ! HTTP {e.code} {url}", file=sys.stderr)

@@ -242,6 +242,22 @@ Progress is printed at each step.
 HTTP responses are cached for 7 days (`data/http`), so repeating a theme within
 a week gives the same result.
 
+### Network use and rate limits
+
+Requests are spaced per host (Deezer 0.15 s, ListenBrainz 0.5 s, MusicBrainz
+1.1 s), staying under each service's limit (ListenBrainz: 30 per 10 s; Deezer:
+50 per 5 s; MusicBrainz: ~1 per s). When ListenBrainz reports 5 or fewer
+requests left in its window, the next request waits for the reset; on HTTP 429
+the server's `Retry-After` is honoured. Rough counts for a first run (repeats
+are mostly cached): `crowd` up to ~100 Deezer, ~30 ListenBrainz and up to 40
+MusicBrainz requests; `recommend` ~160 ListenBrainz (mostly the labs host) and
+up to 40 MusicBrainz; `update` ~2; `find`/`build`/`radio` none.
+
+The ListenBrainz token is sent **only** to the name lookup that requires it.
+ListenBrainz counts token requests against the user's own allowance, which a
+scrobbler using the same token shares; anonymous requests count against the IP
+address, so the tool cannot crowd out scrobbles.
+
 ## recommend: "try these"
 
 `data/recommendations.json` keeps one entry per song you don't own, merged
