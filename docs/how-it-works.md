@@ -19,6 +19,11 @@ Walks the library and reads each audio file's tags with mutagen: artist, title,
 album, date, genre, MusicBrainz recording/artist IDs and ISRC. A file is only
 re-read when its size or modification time changed, so routine runs are quick.
 
+Files excluded by Syncthing's `.stignore` in the library root are skipped, with
+Syncthing's pattern rules (`//` comments, `/` anchoring, `*`, `**`, `?`, `!`
+exceptions, `(?i)`; first match wins). Songs already in the database stay
+when a pattern starts to cover them; only new files are kept out.
+
 Songs are identified by path, but analysis results move with the song:
 
 | Change | What happens |
@@ -76,8 +81,11 @@ Files that cannot be decoded are recorded as failed and skipped next time
 
 ## 4. deep: larger models
 
-A second pass, also once per song, with two Hugging Face models on PyTorch (CPU,
-about 0.8 songs/s with 7 processes x 2 threads). Both look at the middle 30 s.
+A second pass, also once per song, with two Hugging Face models on PyTorch.
+Both look at the middle 30 s. On the CPU, 7 processes x 2 threads each decode
+and run the models. With `mine gpu ...`, CPU workers decode audio and prepare
+model inputs while one process runs both models on the GPU (models ~8x faster;
+overall speed is then limited by reading files, see below).
 
 | Model | Output |
 |---|---|
@@ -92,6 +100,31 @@ MAEST's input (96-band log mel spectrogram, 16 kHz) is computed in
 `pm/deep.py` with transformers' audio utilities, matching the model's
 preprocessing settings, so the repo's custom Python code is never run.
 Models are cached in the HF folder from `config.cmd` (about 1.1 GB).
+
+### Reading audio
+
+Docker Desktop reads Windows drives slowly (about 37 MB/s measured), and a
+decoder that starts at the beginning of a file reads most of it to reach the
+middle. `pm/audio.py` uses soundfile (libsndfile) to seek straight to the
+needed slice for FLAC, WAV, Ogg/Opus and MP3 (about 4x more songs/s);
+other formats fall back to Essentia's decoder. Both passes use it.
+
+Audio is analysed at its own level, as the models were trained: no gain and no
+clipping. (Analysis version 1 went through Essentia's EasyLoader with
+`replayGain=0`, which means +6 dB with peaks clipped at ±1; version 2 fixed
+that and re-analysed the library.)
+
+### GPU mode
+
+When `GPU_TORCH` is set in `config.cmd`, every command runs the same image with
+`--gpus all` and puts a CUDA build of PyTorch (cu128: Blackwell and older NVIDIA
+cards) in front of the image's CPU one (`mine cpu <command>` skips it; loading it
+from the host folder adds ~10 s to startup). It is installed once into the `GPU_TORCH` folder from
+`config.cmd` (about 4.5 GB; pip's temporary files go there too, so Docker's
+own disk does not grow) and reused. Only the NVIDIA driver is needed on the
+host. Unused CUDA parts are removed (triton, cuSOLVER, NVRTC, cuDNN's
+engines); cuDNN is switched off, and torch's own kernels give identical
+results (checked: CLAP cosine 1.0000, MAEST within 0.0002). Uses ~1.2 GB VRAM.
 
 ## 5. build: automatic playlists
 

@@ -1,7 +1,7 @@
 FROM python:3.11-slim
 # essentia: decoding, mel spectrograms, tempo, key. onnxruntime: the small
 # Essentia models. CPU-only torch + transformers: CLAP and MAEST from Hugging Face.
-RUN pip install --no-cache-dir "numpy<2" essentia onnxruntime mutagen==1.47.0 \
+RUN pip install --no-cache-dir "numpy<2" essentia onnxruntime mutagen==1.47.0 soundfile \
  && pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
  && pip install --no-cache-dir "transformers<5" \
  && find /usr/local/lib/python3.11 -name "__pycache__" -prune -exec rm -rf {} + \

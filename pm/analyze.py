@@ -16,9 +16,10 @@ from multiprocessing import Pool
 
 import numpy as np
 
+from .audio import load_segment
 from .common import LIBRARY, MODELS, db, kv_set
 
-VERSION = 1
+VERSION = 2  # 2: audio at its own level (1 was +6 dB and clipped)
 SEGMENT = 120.0  # seconds analysed from the middle of each song
 # Binary heads: model file stem -> (column, positive class label)
 BINARY = {
@@ -94,7 +95,7 @@ def analyze_one(job: tuple[int, str, float]) -> dict:
     try:
         start = max(0.0, duration / 2 - SEGMENT / 2) if duration > SEGMENT else 0.0
         end = start + SEGMENT if duration > SEGMENT else 0.0
-        audio = m.es.EasyLoader(filename=str(LIBRARY / rel), sampleRate=44100, startTime=start, endTime=end or 1e9, replayGain=0)()
+        audio = load_segment(str(LIBRARY / rel), start, (end - start) if end else (duration or 600.0), 44100)
         if len(audio) < 44100 * 5:
             raise ValueError("audio too short")
         bpm, _, conf, _, _ = m.rhythm(audio)

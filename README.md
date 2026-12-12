@@ -12,7 +12,8 @@ How it works, in detail: [docs/how-it-works.md](docs/how-it-works.md).
 
 1. Copy `config.example.cmd` to `config.cmd` and set the music folder, a models
    folder, a Hugging Face cache folder (CLAP and MAEST, ~1.1 GB, downloaded on
-   first use) and (optionally) your ListenBrainz user name.
+   first use), a folder for GPU PyTorch (only used by `mine.cmd gpu ...`) and
+   (optionally) your ListenBrainz user name.
 2. Download the models (about 26 MB) into the models folder. In Git Bash:
 
        cd /path/to/models/essentia
@@ -31,6 +32,10 @@ How it works, in detail: [docs/how-it-works.md](docs/how-it-works.md).
     mine.cmd radio "song title"           songs that sound like one song
     mine.cmd crowd "rainy day" "city pop" playlists from public playlists on a theme
     mine.cmd stats                        what the database knows
+
+With `GPU_TORCH` set in `config.cmd`, the models run on the NVIDIA GPU. The
+first run installs GPU PyTorch (~4.5 GB) into that folder; nothing is added to
+Docker's disk. It adds ~10 s of startup; `mine.cmd cpu <command>` skips the GPU.
 
 The steps of `update` also run alone: `scan`, `enrich`, `analyze`
 (`--retry-failed`, `--workers N`), `deep` (`--workers N --threads N`),
@@ -72,5 +77,5 @@ refilled. Sound groups stay stable between runs, so their names rarely change. R
 A `mine` PowerShell function calling `mine.cmd` saves typing:
 `function mine { & "C:\path\to\playlist-miner\mine.cmd" @args }` in `$PROFILE`.
 
-Delete this folder, the models and HF folders, then `docker rmi playlist-miner`.
+Delete this folder, the models, HF and GPU_TORCH folders, then `docker rmi playlist-miner`.
 Generated playlists are in `mined-playlists`.

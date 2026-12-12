@@ -11,7 +11,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("update", help="scan + enrich + analyze + deep + build (the usual command)")
-    p.add_argument("--workers", type=int, default=0)
+    p.add_argument("--workers", type=int, default=0, help="worker processes for both analysis passes (fewer = less memory)")
 
     p = sub.add_parser("scan", help="read tags into the database")
     p.add_argument("--rescan", action="store_true")
@@ -58,7 +58,7 @@ def main():
     if a.cmd == "deep":
         deep.deep(a.workers, a.threads, a.limit)
     if a.cmd == "update":
-        deep.deep()
+        deep.deep(a.workers)
     if a.cmd in ("build", "update"):
         build.build(dry_run=getattr(a, "dry_run", False))
     if a.cmd == "radio":
