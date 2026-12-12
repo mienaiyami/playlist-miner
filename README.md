@@ -45,7 +45,7 @@ Everything runs in Docker with the library mounted read-only; large files
 
 ## Setup
 
-1. Copy `config.example.cmd` to `config.cmd` and set the music folder, a models
+1. Copy `config.example.env` to `config.env` and set the music folder, a models
    folder, a Hugging Face cache folder (CLAP and MAEST, ~1.1 GB, downloaded on
    first use), a folder for GPU PyTorch (~4.5 GB, used by default when set;
    leave empty for CPU only) and (optionally) your ListenBrainz user name.
@@ -56,34 +56,37 @@ Everything runs in Docker with the library mounted read-only; large files
          curl -sfLO "https://essentia.upf.edu/models/$rel.$ext"; done; done
 
 3. Build the image (~1.6 GB, CPU-only PyTorch): `docker build -t playlist-miner .`
-4. `mine.cmd update`. The first run analyses every song: about 2 songs/s for
+4. `mine update`. The first run analyses every song: about 2 songs/s for
    `analyze`, 0.8 songs/s for `deep`. Later runs only analyse new songs;
    moved, renamed and converted files keep their analysis.
 
 ## Commands
 
-    mine.cmd update                       scan + enrich + analyze + deep + build: the usual command
-    mine.cmd find "sad piano for late night" "warm bossa nova"   songs matching descriptions (offline)
-    mine.cmd radio "song title"           songs that sound like one song
-    mine.cmd crowd "rainy day" "city pop" theme playlists from public playlists + your tags/sound (--size N)
-    mine.cmd recommend                    refresh the "try these" list (data/recommendations.md)
-    mine.cmd stats                        what the database knows
+Run `mine.ps1` (PowerShell) or `mine.sh` (bash: Linux, macOS, Git Bash); both read
+`config.env`. Below, `mine` stands for either (see the shortcut at the end).
 
-With `GPU_TORCH` set in `config.cmd`, the models run on the NVIDIA GPU. The
+    mine update                       scan + enrich + analyze + deep + build: the usual command
+    mine find "sad piano for late night" "warm bossa nova"   songs matching descriptions (offline)
+    mine radio "song title"           songs that sound like one song
+    mine crowd "rainy day" "city pop" theme playlists from public playlists + your tags/sound (--size N)
+    mine recommend                    refresh the "try these" list (data/recommendations.md)
+    mine stats                        what the database knows
+
+With `GPU_TORCH` set in `config.env`, the models run on the NVIDIA GPU. The
 first run installs GPU PyTorch (~4.5 GB) into that folder; nothing is added to
-Docker's disk. It adds ~10 s of startup; `mine.cmd cpu <command>` skips the GPU.
+Docker's disk. It adds ~10 s of startup; `mine cpu <command>` skips the GPU.
 
 Add `-o` to any command to open its result in `$EDITOR` when it finishes (the
 "try these" list for `recommend`, the report for `crowd` and `build`/`update`,
 the playlist for `find`/`radio`); without `EDITOR` the file's default app opens.
-Messages show Windows paths (`mine.cmd` passes the mount locations in).
+Messages show Windows paths (the launcher passes the mount locations in).
 
 The steps of `update` also run alone: `scan`, `enrich`, `analyze`
 (`--retry-failed`, `--workers N`), `deep` (`--workers N --threads N`),
 `build` (`--dry-run`).
 
 Vibe playlists are defined in `vibes.txt`, one `Name | description` per line.
-Edit it and run `mine.cmd build`.
+Edit it and run `mine build`.
 
 ## Output
 
@@ -135,8 +138,9 @@ The folder is the panel property `MINED.FOLDER`.
 
 ## Removing it
 
-A `mine` PowerShell function calling `mine.cmd` saves typing:
-`function mine { & "C:\path\to\playlist-miner\mine.cmd" @args }` in `$PROFILE`.
+A short `mine` command saves typing:
+`function mine { & "C:\path\to\playlist-miner\mine.ps1" @args }` in `$PROFILE`
+(bash: `alias mine=/path/to/playlist-miner/mine.sh`).
 
 Delete this folder, the models, HF and GPU_TORCH folders, then `docker rmi playlist-miner`.
 Generated playlists are in `mined-playlists`.

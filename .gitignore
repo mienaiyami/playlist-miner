@@ -1,5 +1,5 @@
 # personal settings and everything generated per user
-config.cmd
+config.env
 data/
 models/
 __pycache__/

@@ -172,7 +172,7 @@ def gpu_device() -> str | None:
         import torch
 
         if torch.cuda.is_available():
-            # The GPU runtime ships without cuDNN's engine libraries (see mine.cmd);
+            # The GPU runtime ships without cuDNN's engine libraries (see mine.ps1 / mine.sh);
             # torch's own kernels are used instead, with identical results.
             torch.backends.cudnn.enabled = False
             return "cuda"

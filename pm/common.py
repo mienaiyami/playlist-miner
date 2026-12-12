@@ -25,11 +25,11 @@ OUT = Path(os.environ.get("OUT", LIBRARY / "mined-playlists"))
 PL_BASE = Path(os.environ.get("PL_BASE", LIBRARY / "mined-playlists"))
 MODELS = Path(os.environ.get("MODELS", APP / "models"))
 LB_USER = os.environ.get("LB_USER", "")
-# Optional ListenBrainz user token (config.cmd, passed as an environment variable;
+# Optional ListenBrainz user token (config.env, passed as an environment variable;
 # never stored in the repo). Needed for metadata lookups by name.
 LB_TOKEN = os.environ.get("LB_TOKEN", "")
 SLASH = os.environ.get("PL_SLASH", "\\")
-# Windows paths of the Docker mounts (set by mine.cmd), so messages show paths
+# Windows paths of the Docker mounts (set by mine.ps1 / mine.sh), so messages show paths
 # that can be opened on the host instead of /app/..., /out/...
 HOST_PATHS = [(Path(c), os.environ.get(h, "")) for c, h in (("/app", "HOST_APP"), ("/out", "HOST_OUT"), ("/music", "HOST_MUSIC"))]
 

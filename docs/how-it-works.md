@@ -100,7 +100,7 @@ model is used; it was also trained on music and works well on it.
 MAEST's input (96-band log mel spectrogram, 16 kHz) is computed in
 `pm/deep.py` with transformers' audio utilities, matching the model's
 preprocessing settings, so the repo's custom Python code is never run.
-Models are cached in the HF folder from `config.cmd` (about 1.1 GB).
+Models are cached in the HF folder from `config.env` (about 1.1 GB).
 
 ### Reading audio
 
@@ -117,11 +117,11 @@ that and re-analysed the library.)
 
 ### GPU mode
 
-When `GPU_TORCH` is set in `config.cmd`, every command runs the same image with
+When `GPU_TORCH` is set in `config.env`, every command runs the same image with
 `--gpus all` and puts a CUDA build of PyTorch (cu128: Blackwell and older NVIDIA
 cards) in front of the image's CPU one (`mine cpu <command>` skips it; loading it
 from the host folder adds ~10 s to startup). It is installed once into the `GPU_TORCH` folder from
-`config.cmd` (about 4.5 GB; pip's temporary files go there too, so Docker's
+`config.env` (about 4.5 GB; pip's temporary files go there too, so Docker's
 own disk does not grow) and reused. Only the NVIDIA driver is needed on the
 host. Unused CUDA parts are removed (triton, cuSOLVER, NVRTC, cuDNN's
 engines); cuDNN is switched off, and torch's own kernels give identical
@@ -265,7 +265,7 @@ Score: `Σ source weight × log(1 + evidence)` (similar 1.2, crowd 1.0), minus a
 small penalty past ~10k ListenBrainz listeners so evergreen hits played
 alongside everything don't crowd out closer matches.
 MBIDs are filled by ListenBrainz's bulk name lookup (needs `LB_TOKEN` in
-config.cmd) or MusicBrainz's ISRC lookup; listener counts come from
+config.env) or MusicBrainz's ISRC lookup; listener counts come from
 ListenBrainz popularity (top 40-80 entries per run).
 
 ## Storage
@@ -277,6 +277,6 @@ ListenBrainz popularity (top 40-80 entries per run).
 | `data/reports/` | build and crowd reports |
 | `data/generated.json` | which playlist files this tool wrote |
 
-Only one run at a time: `mine.cmd` names its container, so Docker refuses a
+Only one run at a time: the launcher names its container, so Docker refuses a
 second one. SQLite locking does not work across containers on a Windows
 mount, and two runs at once can hang.
