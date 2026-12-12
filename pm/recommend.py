@@ -28,6 +28,7 @@ from .common import DATA, LB_TOKEN, db, host, http_json, mark_output, text_key
 
 STORE = DATA / "recommendations.json"
 REPORT = DATA / "recommendations.md"
+PAGE = DATA / "recommendations.html"
 LB = "https://api.listenbrainz.org/1"
 SIMILAR_ALGO = "session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30"
 
@@ -206,6 +207,30 @@ def write_report(store: dict, limit: int = 300) -> None:
         cell = lambda x: str(x).replace("|", "/")
         L.append(f"| {n} | {cell(e['artist'])} | {cell(e['title'])} | {cell(why)} | {e.get('lb_users', '')} | {ids} | {' '.join(finds)} |")
     REPORT.write_text("\n".join(L) + "\n", encoding="utf-8")
+    write_page_html(store)
+
+
+def write_page_html(store: dict) -> None:
+    """recommendations.html: every suggestion, filterable and sortable."""
+    from .html import Raw, Table, chips, find_links, write_page
+
+    ranked = sorted(store.values(), key=score, reverse=True)
+    rows = []
+    for n, e in enumerate(ranked, 1):
+        why = []
+        for src, d in e["sources"].items():
+            top = sorted(d, key=lambda x: -d[x])[:3]
+            why.append(Raw(f"<b>{src}</b> ") + chips(top))
+        ids = " ".join(x for x in (f"<code>{e['mbid']}</code>" if e["mbid"] else "",
+                                   f"<code>ISRC {e['isrc']}</code>" if e["isrc"] else "") if x)
+        rows.append([n, round(score(e), 2), e["artist"], e["title"], Raw("<br>".join(why)),
+                     e.get("lb_users", ""), Raw(ids), find_links(e["artist"], e["title"], e["mbid"], e["links"].get("deezer", ""))])
+    write_page(PAGE, "Try these", [
+        f"{len(store)} songs not in the library, best evidence first.",
+        "Evidence: crowd = shared by public playlists of a theme you ran; similar = played alongside songs you "
+        "rated 6+ or played 3+ times (strongest link counts most). Very widely played songs are penalised.",
+    ], [Table("Suggestions", ["#", "Score", "Artist", "Title", "Why", "LB listeners", "IDs", "Find"], rows,
+              numeric={0, 1, 5}, artist_col=2)])
 
 
 def record_crowd(theme: str, missing: dict, con) -> None:
@@ -283,5 +308,5 @@ def recommend(seeds: int = 150, min_rating: int = 6, min_plays: int = 3) -> None
     add_popularity(store, top)
     save_store(store)
     write_report(store)
-    log(f"recommend: {len(store)} songs to try ({dropped} already owned, dropped) -> {host(REPORT)}")
-    mark_output(REPORT)
+    log(f"recommend: {len(store)} songs to try ({dropped} already owned, dropped) -> {host(PAGE)}  (text: {host(REPORT)})")
+    mark_output(REPORT, PAGE)

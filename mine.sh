@@ -8,7 +8,8 @@
 #                               folder; nothing goes into Docker's own disk.
 #                               Without GPU_TORCH it runs on the CPU.
 #   mine.sh cpu <command> ...   force the CPU (starts ~10 s faster)
-#   add -o to open the command's result (list, report or playlist) in $EDITOR
+#   add -o to open the command's text result (list, report or playlist) in $EDITOR,
+#   -b to open its HTML page (try-these list, crowd or build report) in the default browser
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Git Bash would rewrite container paths like /music into Windows paths.
@@ -69,12 +70,16 @@ docker run --rm --init --name playlist-miner-run "${extra[@]}" \
     playlist-miner "$@"
 rc=$?
 
-# --- -o: the command marked its main output; open it in $EDITOR, else the default app.
+# --- -o / -b: the command listed what to open. HTML pages open in the default
+# browser; text in $EDITOR (else the default app).
 if [ -f "$marker" ]; then
-    file="$(tr -d '\r\n' < "$marker")"; rm -f "$marker"
-    if [ -n "${EDITOR:-}" ]; then $EDITOR "$file"
-    elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$file"
-    elif command -v open >/dev/null 2>&1; then open "$file"
-    else cmd.exe /c start "" "$file"; fi
+    mapfile -t files < <(tr -d '\r' < "$marker"); rm -f "$marker"
+    for file in "${files[@]}"; do
+        [ -n "$file" ] || continue
+        if [ -n "${EDITOR:-}" ] && [ "${file%.html}" = "$file" ]; then $EDITOR "$file"
+        elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$file"
+        elif command -v open >/dev/null 2>&1; then open "$file"
+        else cmd.exe /c start "" "$file"; fi
+    done
 fi
 exit $rc

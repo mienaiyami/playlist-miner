@@ -8,7 +8,8 @@ its mined-playlists folder is writable.
                                folder; nothing goes into Docker's own disk.
                                Without GPU_TORCH it runs on the CPU.
   mine.ps1 cpu <command> ...   force the CPU (starts ~10 s faster)
-  add -o to open the command's result (list, report or playlist) in $env:EDITOR
+  add -o to open the command's text result (list, report or playlist) in $env:EDITOR,
+  -b to open its HTML page (try-these list, crowd or build report) in the default browser
 #>
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -68,10 +69,13 @@ docker run --rm --init --name playlist-miner-run @extra `
 $rc = $LASTEXITCODE
 Remove-Item Env:LB_TOKEN -ErrorAction SilentlyContinue
 
-# --- -o: the command marked its main output; open it in $EDITOR, else the default app.
+# --- -o / -b: the command listed what to open. HTML pages open in the default
+# browser; text in $EDITOR (else the default app).
 if (Test-Path -LiteralPath $marker) {
-    $file = (Get-Content -Raw -Encoding utf8 -LiteralPath $marker).Trim()
+    $files = Get-Content -Encoding utf8 -LiteralPath $marker | Where-Object { $_.Trim() }
     Remove-Item -LiteralPath $marker
-    if ($env:EDITOR) { & $env:EDITOR $file } else { Invoke-Item -LiteralPath $file }
+    foreach ($file in $files) {
+        if ($env:EDITOR -and $file -notlike '*.html') { & $env:EDITOR $file } else { Invoke-Item -LiteralPath $file }
+    }
 }
 exit $rc

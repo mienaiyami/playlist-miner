@@ -47,11 +47,20 @@ def host(path) -> str:
     return str(p)
 
 
-def mark_output(path) -> None:
-    """Remember the main file a command produced, for `mine ... -o` to open."""
+def mark_output(text_path, html_path=None) -> None:
+    """Remember a command's main output for the launcher to open afterwards:
+    -o the text version (in $EDITOR), -b the HTML page (in the default browser;
+    falls back to the text file when the command has no page)."""
+    paths = []
     if os.environ.get("MINE_OPEN"):
+        paths.append(text_path)
+    if os.environ.get("MINE_BROWSER"):
+        paths.append(html_path or text_path)
+    if paths:
         DATA.mkdir(exist_ok=True)
-        (DATA / "open-after.txt").write_text(host(path), encoding="utf-8")
+        (DATA / "open-after.txt").write_text("\n".join(dict.fromkeys(host(p) for p in paths)) + "\n", encoding="utf-8")
+
+
 AUDIO_EXT = {".flac", ".mp3", ".m4a", ".ogg", ".opus", ".wv", ".ape"}
 # When one song exists in several formats, the lowest rank is used in playlists.
 FORMAT_RANK = {".flac": 0, ".wv": 1, ".ape": 1, ".m4a": 2, ".opus": 3, ".ogg": 3, ".mp3": 4}

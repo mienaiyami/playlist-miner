@@ -144,6 +144,33 @@ def theme_tags(lib: Lib, theme: str) -> np.ndarray:
     return out
 
 
+def _write_html(page, theme, size, eligible, picked, lib, S, votes, tags, fit, rated, remotes, missing) -> None:
+    from .html import Table, bar, chips, find_links, link, write_page
+
+    songs = []
+    for n, i in enumerate(picked, 1):
+        why = [f"votes {votes[i]:.2f}" if votes[i] else "", ("tag" if tags[i] >= 1 else "style") if tags[i] else "",
+               f"fit {fit[i]:.1f}" if fit[i] > 0.5 else ""]
+        songs.append([n, bar(float(S[i]), 3.2), lib.artist[i], lib.title[i], chips(why),
+                      int(lib.rating[i]) if rated[i] else ""])
+    lists = [[bar(pl.weight), len(pl.matched), len(pl.tracks), pl.source, link(pl.title or "(untitled)", pl.url)]
+             for pl in sorted(remotes, key=lambda p: -p.weight)]
+    shared = [[round(m["weight"], 2), m["artist"], m["title"],
+               " ".join(x for x in (m["mbid"], f"ISRC {m['isrc']}" if m["isrc"] else "") if x),
+               find_links(m["artist"], m["title"], m["mbid"], m.get("link", "") if "deezer" in m.get("link", "") else "")]
+              for m in sorted(missing.values(), key=lambda m: -m["weight"])]
+    write_page(page, f"Crowd: {theme}", [
+        f"{len(picked)} songs in the playlist, of {eligible} with enough evidence (--size {size}).",
+        "Score = 1.6 × votes + 1.0 × theme tag/style + 0.8 × CLAP fit + rating bonus. Votes come from public "
+        "playlists, each weighted by its content (consensus with the others and how on-theme it is), not its title.",
+    ], [
+        Table("Songs in the playlist", ["#", "Score", "Artist", "Title", "Why", "Rating"], songs, numeric={0, 1, 5}),
+        Table("Public playlists by weight", ["Weight", "Matched", "Tracks", "Source", "Playlist"], lists, numeric={0, 1, 2}),
+        Table("Shared by these playlists but not in your library", ["Weight", "Artist", "Title", "IDs", "Find"], shared,
+              numeric={0}, note="Also merged into the try-these list (recommendations.html)."),
+    ])
+
+
 def crowd(theme: str, playlists: int = 25, size: int = 80, expand: bool = True) -> None:
     global _t0
     _t0 = time.time()
@@ -282,8 +309,10 @@ def crowd(theme: str, playlists: int = 25, size: int = 80, expand: bool = True) 
                  + (f"  MBID {m['mbid']}" if m["mbid"] else ""))
     report = REPORTS / f"crowd - {safe_name(theme)}.txt"
     report.write_text("\n".join(L) + "\n", encoding="utf-8")
-    log(f"report -> {host(report)}")
-    mark_output(report)
+    page = report.with_suffix(".html")
+    _write_html(page, theme, size, eligible, picked, lib, S, votes, tags, fit, rated, remotes, missing)
+    log(f"report -> {host(page)}  (text: {host(report)})")
+    mark_output(report, page)
     for m in missing.values():
         m.pop("lists", None)
     record_crowd(theme, missing, con)

@@ -671,8 +671,16 @@ def build(dry_run: bool = False) -> None:
     print("\n".join(report))
     print(f"\nbuild: {len(playlists)} playlists, {len(covered)}/{lib.n} songs covered" + ("" if dry_run else f" -> {host(OUT)}"))
     if not dry_run:
-        print(f"report -> {host(REPORTS / 'build.txt')}")
-        mark_output(REPORTS / "build.txt")
+        from .html import Table, write_page
+
+        page = write_page(REPORTS / "build.html", "Playlists", [
+            f"{len(playlists)} automatic playlists covering {len(covered)} of {lib.n} songs, written to {host(OUT)}.",
+            "Files start with '~ ' and are refilled on every build; remove the prefix to keep one as it is.",
+        ], [Table("Playlists", ["Songs", "Family", "Playlist", "Top artists"],
+                  [[len(pl.idx), pl.name.split(" - ", 1)[0], pl.name.split(" - ", 1)[-1], pl.note] for pl in playlists],
+                  numeric={0})])
+        print(f"report -> {host(page)}  (text: {host(REPORTS / 'build.txt')})")
+        mark_output(REPORTS / "build.txt", page)
 
 
 def find_seed(lib: Lib, query: str) -> int | None:

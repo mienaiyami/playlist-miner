@@ -10,9 +10,10 @@ sys.path.insert(0, __import__("os").path.dirname(__file__))
 def main():
     ap = argparse.ArgumentParser(prog="mine", description="Local music database and playlist generator.")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    # -o: mine.cmd opens the command's main output file in $EDITOR afterwards.
+    # -o / -b: the launcher opens the text result in $EDITOR / the HTML page in the browser.
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("-o", "--open", action="store_true", help="open the result in $EDITOR when done")
+    common.add_argument("-o", "--open", action="store_true", help="open the text result in $EDITOR when done")
+    common.add_argument("-b", "--browser", action="store_true", help="open the HTML page in the default browser when done")
     _add = sub.add_parser
     sub.add_parser = lambda *a, **k: _add(*a, parents=[common], **k)
 
@@ -61,6 +62,8 @@ def main():
     a = ap.parse_args()
     if a.open:
         os.environ["MINE_OPEN"] = "1"
+    if a.browser:
+        os.environ["MINE_BROWSER"] = "1"
     from pm import analyze, build, crowd, deep, enrich, scan
 
     if a.cmd in ("scan", "update"):

@@ -76,9 +76,16 @@ With `GPU_TORCH` set in `config.env`, the models run on the NVIDIA GPU. The
 first run installs GPU PyTorch (~4.5 GB) into that folder; nothing is added to
 Docker's disk. It adds ~10 s of startup; `mine cpu <command>` skips the GPU.
 
-Add `-o` to any command to open its result in `$EDITOR` when it finishes (the
-"try these" list for `recommend`, the report for `crowd` and `build`/`update`,
-the playlist for `find`/`radio`); without `EDITOR` the file's default app opens.
+Reports are written twice: as text for the terminal and as a self-contained
+HTML page (filter box, sortable columns, links; works offline) for previewing:
+`data/recommendations.html`, `data/reports/crowd - <theme>.html`,
+`data/reports/build.html`.
+
+- `-o` opens the command's text result in `$EDITOR` (the try-these list, the
+  crowd/build report, or the playlist for `find`/`radio`);
+- `-b` opens its HTML page in the default browser (falls back to the text file
+  for commands without a page). Both can be combined.
+
 Messages show Windows paths (the launcher passes the mount locations in).
 
 The steps of `update` also run alone: `scan`, `enrich`, `analyze`
