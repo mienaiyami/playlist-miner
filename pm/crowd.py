@@ -89,6 +89,22 @@ def listenbrainz(query: str, limit: int) -> list[Remote]:
     return out
 
 
+def dedupe(remotes: list[Remote], threshold: float = 0.7) -> list[Remote]:
+    """Drop re-posted copies: playlists sharing >= threshold of their tracks
+    (Jaccard) with one already kept. Copies would vote several times and look
+    like consensus with each other."""
+    kept, keys = [], []
+    for pl in remotes:
+        ks = {song_key(t["artist"], t["title"], t["mbid"], t["isrc"]) for t in pl.tracks}
+        if any(len(ks & k) / max(1, len(ks | k)) >= threshold for k in keys):
+            continue
+        kept.append(pl)
+        keys.append(ks)
+    if len(kept) < len(remotes):
+        log(f"dropped {len(remotes) - len(kept)} duplicate playlists (re-posted copies)")
+    return kept
+
+
 def _index(lib: Lib, con):
     """Lookups from MBID / ISRC / artist+title to the copy of each song used in playlists."""
     by_mbid, by_isrc, by_text = {}, {}, {}
@@ -138,7 +154,7 @@ def crowd(theme: str, playlists: int = 25, size: int = 80, expand: bool = True) 
     by_mbid, by_isrc, by_text = _index(lib, con)
     log(f"library: {lib.n} songs")
 
-    remotes = [p for p in deezer(theme, playlists) + listenbrainz(theme, playlists) if p.tracks]
+    remotes = dedupe([p for p in deezer(theme, playlists) + listenbrainz(theme, playlists) if p.tracks])
     log(f"matching {sum(len(p.tracks) for p in remotes)} tracks from {len(remotes)} playlists to the library...")
 
     # Match, and count in how many playlists each song (owned or not) appears.

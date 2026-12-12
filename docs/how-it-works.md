@@ -201,7 +201,9 @@ Progress is printed at each step.
 1. **Fetch** up to 25 public playlists each from Deezer (`/search/playlist`,
    up to 400 tracks each) and ListenBrainz (`/1/playlist/search`). Titles are
    not trusted either way: search results with odd names are kept and judged
-   by content (step 3).
+   by content (step 3). Re-posted copies (70 %+ of tracks shared with a playlist
+   already kept, Jaccard) are dropped, so one playlist posted three times
+   votes once.
 2. **Match** their tracks to the library: MusicBrainz ID, then ISRC, then
    normalised artist + title (feat./remaster/version suffixes ignored). Every
    copy of a song (flac/mp3 twins, two artist spellings) maps to one song.
