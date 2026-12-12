@@ -1,0 +1,132 @@
+# How playlist-miner works
+
+playlist-miner turns a folder of music files into playlists. It never edits the
+music: the library is mounted read-only in Docker and the only thing it writes
+there is `.m3u8` files in one output folder.
+
+```
+music files ──scan──▶ ┌──────────────┐ ──build──▶ automatic playlists
+ListenBrainz ─enrich─▶ │  library.db  │ ──radio──▶ "songs like X"
+audio ──────analyze──▶ └──────────────┘ ──crowd──▶ themed playlists
+                                ▲                     ▲
+                                └─ Deezer / ListenBrainz public playlists
+```
+
+## 1. scan: tags into the database
+
+Walks the library and reads each audio file's tags with mutagen: artist, title,
+album, date, genre, MusicBrainz recording/artist IDs and ISRC. A file is only
+re-read when its size or modification time changed, so routine runs are quick.
+
+Songs are identified by path, but analysis results move with the song:
+
+| Change | What happens |
+|---|---|
+| Tags edited (e.g. Picard) | tags re-read, analysis kept: the audio did not change |
+| File moved or renamed | matched by file name + size, or by identity (below); analysis copied |
+| Converted (flac → mp3) or another copy | matched by MusicBrainz recording ID, or artist + title, with a length within 2 s; analysis copied |
+| File deleted | removed from the database |
+
+When the same song exists in several formats, playlists use the best one
+(flac > wv/ape > m4a > opus/ogg > mp3).
+
+## 2. enrich: data from ListenBrainz
+
+- **Play counts**: all of the configured user's listens, matched to files by
+  MusicBrainz ID, then ISRC, then artist + title. Used by the *You* and
+  *Radio* playlists. Fetched fresh each run.
+- **Genre tags**: MusicBrainz community tags for each recording, its release
+  group and its artist (`/1/metadata/recording`, 50 songs per request).
+  Fetched once per song. Artist tags are shared with that artist's songs that
+  have no MusicBrainz ID.
+
+## 3. analyze: listening to the audio
+
+Each song is analysed once (about 2 songs/s, using all CPU cores but two). The middle
+2 minutes are decoded with Essentia and fed to:
+
+| Output | How |
+|---|---|
+| tempo (BPM), key and scale | Essentia DSP (`RhythmExtractor2013`, `KeyExtractor`) |
+| loudness | RMS level of the segment |
+| sound embedding (1280 numbers) | Discogs-EffNet, a network trained on Discogs music; songs that sound alike get nearby embeddings |
+| 400 Discogs style scores | same network (e.g. *Electronic---Synthwave*) |
+| moods: happy, sad, relaxed, aggressive, party, acoustic, electronic | small classifiers on the embedding |
+| danceable, instrumental/voice, approachability, engagement | small classifiers/regressors on the embedding |
+| 56 mood/theme scores (dreamy, dark, epic, ...) | MTG-Jamendo classifier on the embedding |
+
+The network runs on 3-second patches; results are averaged over the segment.
+Models are the ONNX versions from essentia.upf.edu/models (about 26 MB, CC
+BY-NC-SA 4.0), run with onnxruntime. No TensorFlow, no GPU.
+
+Analysis can be stopped at any time; finished songs are saved every 25.
+Files that cannot be decoded are recorded as failed and skipped next time
+(`analyze --retry-failed` tries them again).
+
+## 4. build: automatic playlists
+
+All generators work on the analysed songs (one copy per song).
+
+| Prefix | Method |
+|---|---|
+| **Sound** | k-means on the embeddings (reduced to 48 dimensions with PCA), about one cluster per 110 songs; clusters under 8 songs join their nearest neighbour. Every song is in exactly one, so the whole library is covered. Named after the cluster's top two styles, plus a mood when the cluster stands out for it. |
+| **Style** | songs whose top-3 Discogs styles include the style with score ≥ 0.15, plus songs whose MusicBrainz tags name the style. Styles sharing a name under different parents are merged. K-pop is over-predicted by the model, so it needs tag support. Kept when ≥ 15 songs; the 35 largest. |
+| **Mood** | songs above both 0.6 and the library's 88th percentile for that mood |
+| **Vibe** | mood/theme scores at least 2 standard deviations above the library average; themes about media use (advertising, trailer, ...) are skipped |
+| **Tempo** | Workout: highest combined danceability, party, aggression, engagement and loudness, at 115–180 BPM. Wind Down: relaxed + acoustic, low energy. Focus: instrumental, calm. |
+| **Era** | decade from the date tag |
+| **You** | On Repeat: played 3+ times. Hidden Gems: never-played songs closest to the play-weighted average embedding of what you play. Forgotten Favourites: played 4+ times, not in the last 45 days. |
+| **Radio** | for the most played songs: the 50 closest songs by 0.75 × embedding similarity + 0.25 × style-profile similarity, at most 3 per artist |
+
+Most generators cap songs per artist so one artist cannot fill a playlist.
+
+### Ordering for flow
+
+Every playlist is ordered as a chain. It starts with the most typical song (or
+the seed, for radio), then repeatedly picks the nearest remaining song, where
+distance is
+
+    (1 − embedding similarity) + 0.12 × tempo difference + 0.06 × key distance
+
+Tempo difference allows half and double time. Key distance uses the Camelot
+wheel, so harmonically compatible keys are close. Among the 6 nearest songs, one
+by a different artist is preferred.
+
+### Files
+
+Playlists are UTF-8 `.m3u8` with paths relative to the output folder (e.g.
+`..\Artist\Song.flac`), so they work wherever the library is synced. `build`
+remembers what it wrote (`data/generated.json`) and deletes only its own
+outdated files. `radio` and `crowd` playlists are kept until you delete them.
+
+## crowd: playlists from other people
+
+1. Search Deezer (`/search/playlist`) and ListenBrainz (`/1/playlist/search`)
+   for public playlists on the theme. ListenBrainz search is fuzzy, so only
+   titles containing every word of the theme are kept.
+2. Match their tracks to the library: MusicBrainz ID, then ISRC, then
+   normalised artist + title (feat./remaster/version suffixes ignored).
+3. Each playlist votes once for each song in it, with a bonus of up to 0.25
+   for songs near its top. Once 25+ songs have 2 or more votes, songs with a
+   single vote are dropped.
+4. Expand: songs whose embedding is as close to the vote-weighted centre as a
+   typical pick are added (up to half as many), so songs no public playlist
+   lists can join.
+5. A report lists the public playlists that overlap most with the library and
+   songs that kept appearing but are not in it.
+
+HTTP responses are cached for 7 days (`data/http`), so repeating a theme within
+a week gives the same result.
+
+## Storage
+
+| Path | Contents |
+|---|---|
+| `data/library.db` | SQLite: `tracks`, `features` (analysis, embeddings as float16), `tags`, `listens`, `kv` |
+| `data/http/` | cached API responses |
+| `data/reports/` | build and crowd reports |
+| `data/generated.json` | which playlist files this tool wrote |
+
+Only one run at a time: `mine.cmd` names its container, so Docker refuses a
+second one. SQLite locking does not work across containers on a Windows
+mount, and two runs at once can hang.

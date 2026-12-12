@@ -1,0 +1,61 @@
+"""playlist-miner command line. Run through mine.cmd (Docker)."""
+
+import argparse
+import sys
+
+sys.path.insert(0, __import__("os").path.dirname(__file__))
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="mine", description="Local music database and playlist generator.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("update", help="scan + listenbrainz + analyze + build (the usual command)")
+    p.add_argument("--workers", type=int, default=0)
+
+    p = sub.add_parser("scan", help="read tags into the database")
+    p.add_argument("--rescan", action="store_true")
+
+    p = sub.add_parser("analyze", help="analyse audio of new songs (resumable)")
+    p.add_argument("--workers", type=int, default=0)
+    p.add_argument("--limit", type=int, default=0)
+    p.add_argument("--retry-failed", action="store_true")
+
+    sub.add_parser("enrich", help="fetch ListenBrainz play counts and MusicBrainz genre tags")
+
+    p = sub.add_parser("build", help="regenerate the automatic playlists")
+    p.add_argument("--dry-run", action="store_true", help="print what would be made, write nothing")
+
+    p = sub.add_parser("radio", help="playlist of songs that sound like a seed song")
+    p.add_argument("seed", help="part of a title or 'artist - title'")
+    p.add_argument("--size", type=int, default=60)
+
+    p = sub.add_parser("crowd", help="playlist from public Deezer/ListenBrainz playlists on a theme")
+    p.add_argument("themes", nargs="+")
+    p.add_argument("--playlists", type=int, default=25)
+    p.add_argument("--no-expand", action="store_true", help="don't add similar-sounding songs")
+
+    sub.add_parser("stats", help="show what the database knows")
+
+    a = ap.parse_args()
+    from pm import analyze, build, crowd, enrich, scan
+
+    if a.cmd in ("scan", "update"):
+        scan.scan(getattr(a, "rescan", False))
+    if a.cmd in ("enrich", "update"):
+        enrich.enrich()
+    if a.cmd in ("analyze", "update"):
+        analyze.analyze(a.workers, getattr(a, "limit", 0), getattr(a, "retry_failed", False))
+    if a.cmd in ("build", "update"):
+        build.build(dry_run=getattr(a, "dry_run", False))
+    if a.cmd == "radio":
+        build.radio_cmd(a.seed, a.size)
+    if a.cmd == "crowd":
+        for t in a.themes:
+            crowd.crowd(t, a.playlists, expand=not a.no_expand)
+    if a.cmd == "stats":
+        build.stats()
+
+
+if __name__ == "__main__":
+    main()

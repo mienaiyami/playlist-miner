@@ -1,0 +1,166 @@
+"""Shared paths, text normalisation, the SQLite database and a cached HTTP client."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import sys
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+APP = Path(__file__).resolve().parents[1]
+DATA = APP / "data"
+REPORTS = DATA / "reports"
+# Docker sets these to its mount points (library is mounted read-only).
+LIBRARY = Path(os.environ.get("LIBRARY", "/music"))
+OUT = Path(os.environ.get("OUT", LIBRARY / "mined-playlists"))
+# Where the playlists sit as seen from the library, used for relative paths.
+PL_BASE = Path(os.environ.get("PL_BASE", LIBRARY / "mined-playlists"))
+MODELS = Path(os.environ.get("MODELS", APP / "models"))
+LB_USER = os.environ.get("LB_USER", "")
+SLASH = os.environ.get("PL_SLASH", "\\")
+AUDIO_EXT = {".flac", ".mp3", ".m4a", ".ogg", ".opus", ".wv", ".ape"}
+# When one song exists in several formats, the lowest rank is used in playlists.
+FORMAT_RANK = {".flac": 0, ".wv": 1, ".ape": 1, ".m4a": 2, ".opus": 3, ".ogg": 3, ".mp3": 4}
+USER_AGENT = "playlist-miner/2.0 (personal script)"
+HTTP_TTL = 7 * 24 * 3600
+
+
+# ------------------------------------------------------------------ text keys
+
+_PAREN_NOISE = re.compile(
+    r"[\(\[][^\)\]]*(feat|ft\.|with |remaster|version|edit|mix|mono|stereo|live|explicit|deluxe|bonus|from |soundtrack)[^\)\]]*[\)\]]",
+    re.I,
+)
+_DASH_NOISE = re.compile(r"\s+-\s+.*(remaster|version|edit|mix|mono|stereo|live).*$", re.I)
+_ARTIST_SPLIT = re.compile(r"\s*(?:,|&|\bfeat\.?|\bft\.?|\bfeaturing\b|\bx\b|\band\b|;|/)\s*", re.I)
+
+
+def norm(s: str) -> str:
+    s = unicodedata.normalize("NFKC", s or "").casefold()
+    return " ".join(re.sub(r"[^\w]+", " ", s).split())
+
+
+def title_key(title: str) -> str:
+    t = _DASH_NOISE.sub("", _PAREN_NOISE.sub(" ", title or ""))
+    return norm(t) or norm(title)
+
+
+def artist_key(artist: str) -> str:
+    first = _ARTIST_SPLIT.split((artist or "").strip(), maxsplit=1)[0]
+    return norm(first) or norm(artist)
+
+
+def text_key(artist: str, title: str) -> str:
+    return f"{artist_key(artist)}|{title_key(title)}"
+
+
+def safe_name(s: str) -> str:
+    return re.sub(r'[<>:"/\\|?*]+', "_", s).strip(" .") or "playlist"
+
+
+# ------------------------------------------------------------------ database
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS tracks (
+  id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, sig TEXT,
+  artist TEXT, title TEXT, album TEXT, albumartist TEXT, genre TEXT, year INTEGER,
+  mbid TEXT, isrc TEXT, artist_mbid TEXT, duration REAL
+);
+CREATE TABLE IF NOT EXISTS features (
+  track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+  version INTEGER, ok INTEGER, err TEXT,
+  bpm REAL, bpm_conf REAL, key TEXT, scale TEXT, key_strength REAL, loudness REAL,
+  danceable REAL, instrumental REAL, happy REAL, sad REAL, relaxed REAL, aggressive REAL,
+  party REAL, acoustic REAL, electronic REAL, approachability REAL, engagement REAL,
+  emb BLOB, genre BLOB, themes BLOB
+);
+CREATE TABLE IF NOT EXISTS tags (
+  track_id INTEGER REFERENCES tracks(id) ON DELETE CASCADE,
+  tag TEXT, weight REAL, source TEXT,
+  PRIMARY KEY (track_id, tag, source)
+);
+CREATE TABLE IF NOT EXISTS listens (
+  track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+  count INTEGER, last_ts INTEGER
+);
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT);
+"""
+
+
+def db() -> sqlite3.Connection:
+    DATA.mkdir(exist_ok=True)
+    con = sqlite3.connect(DATA / "library.db", timeout=120)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    con.executescript(SCHEMA)
+    return con
+
+
+def kv_get(con, key, default=None):
+    r = con.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+    return json.loads(r[0]) if r else default
+
+
+def kv_set(con, key, value):
+    con.execute("INSERT OR REPLACE INTO kv VALUES (?, ?)", (key, json.dumps(value)))
+
+
+# ------------------------------------------------------------------ http
+
+_last_call: dict[str, float] = {}
+
+
+def http_json(url: str, body: dict | None = None, min_gap: float = 0.2, ttl: int = HTTP_TTL):
+    """GET (or POST JSON) with a disk cache and a per-host delay; None on failure."""
+    cache_dir = DATA / "http"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    raw_key = url + (json.dumps(body, sort_keys=True) if body else "")
+    f = cache_dir / (hashlib.sha1(raw_key.encode()).hexdigest() + ".json")
+    if ttl and f.exists() and time.time() - f.stat().st_mtime < ttl:
+        return json.loads(f.read_text("utf-8"))
+    host = urllib.parse.urlparse(url).netloc
+    data = None
+    for attempt in range(4):
+        wait = _last_call.get(host, 0) + min_gap - time.time()
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(body).encode() if body else None,
+                headers={"User-Agent": USER_AGENT, "Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=60) as r:
+                _last_call[host] = time.time()
+                if r.status == 204:
+                    return None
+                data = json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            _last_call[host] = time.time()
+            if e.code in (429, 502, 503) and attempt < 3:
+                time.sleep(5 * (attempt + 1))
+                continue
+            print(f"  ! HTTP {e.code} {url}", file=sys.stderr)
+            return None
+        except Exception as e:
+            if attempt == 3:
+                print(f"  ! {e} {url}", file=sys.stderr)
+                return None
+            time.sleep(3)
+            continue
+        # Deezer reports quota errors inside a 200 response.
+        if isinstance(data, dict) and isinstance(data.get("error"), dict) and data["error"].get("code") == 4:
+            time.sleep(5)
+            continue
+        break
+    if data is not None and ttl:
+        f.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
+    return data

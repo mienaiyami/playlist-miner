@@ -1,0 +1,13 @@
+feature-extractors/discogs-effnet/discogs-effnet-bsdynamic-1
+classification-heads/mtg_jamendo_moodtheme/mtg_jamendo_moodtheme-discogs-effnet-1
+classification-heads/danceability/danceability-discogs-effnet-1
+classification-heads/voice_instrumental/voice_instrumental-discogs-effnet-1
+classification-heads/mood_happy/mood_happy-discogs-effnet-1
+classification-heads/mood_sad/mood_sad-discogs-effnet-1
+classification-heads/mood_relaxed/mood_relaxed-discogs-effnet-1
+classification-heads/mood_aggressive/mood_aggressive-discogs-effnet-1
+classification-heads/mood_party/mood_party-discogs-effnet-1
+classification-heads/mood_acoustic/mood_acoustic-discogs-effnet-1
+classification-heads/mood_electronic/mood_electronic-discogs-effnet-1
+classification-heads/approachability/approachability_regression-discogs-effnet-1
+classification-heads/engagement/engagement_regression-discogs-effnet-1

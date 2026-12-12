@@ -1,0 +1,486 @@
+"""Generate playlists from the local database.
+
+Families (file name prefix):
+  Sound  - every song, grouped by how it sounds (clusters of audio embeddings)
+  Style  - Discogs styles predicted from audio, backed by MusicBrainz tags
+  Mood   - happy / sad / relaxed / aggressive / party / acoustic / instrumental / danceable
+  Vibe   - mood-theme tags (dreamy, dark, epic, ...)
+  Tempo  - workout, wind down, focus
+  Era    - decades from the date tag
+  You    - from ListenBrainz plays: on repeat, hidden gems, forgotten favourites
+  Radio  - songs that sound like your most played songs
+
+Every playlist is ordered for flow: each next song is the closest in sound,
+tempo and key to the previous one, and an artist rarely plays twice in a row.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import time
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from .common import DATA, FORMAT_RANK, LIBRARY, OUT, PL_BASE, REPORTS, SLASH, artist_key, db, kv_get, norm, safe_name, text_key
+
+MANIFEST = DATA / "generated.json"
+MOODS = {  # feature column -> playlist name
+    "happy": "Happy", "sad": "Sad", "relaxed": "Relaxed", "aggressive": "Aggressive",
+    "party": "Party", "acoustic": "Acoustic", "instrumental": "Instrumental", "danceable": "Danceable",
+}
+# Mood-theme labels that describe use in media rather than how music feels, or repeat a Mood.
+THEME_SKIP = {"advertising", "corporate", "commercial", "documentary", "trailer", "background", "movie", "film",
+              "game", "children", "sport", "fast", "slow", "happy", "sad", "party", "relaxing", "holiday", "fun", "funny",
+              "christmas", "drama"}
+# Styles the audio model over-predicts; only trusted when MusicBrainz tags agree.
+NEEDS_TAG = {"K-pop"}
+SCALARS = ["bpm", "key_strength", "loudness", "danceable", "instrumental", "happy", "sad", "relaxed",
+           "aggressive", "party", "acoustic", "electronic", "approachability", "engagement"]
+
+
+# ------------------------------------------------------------------ data
+
+
+@dataclass
+class Lib:
+    ids: list[int]
+    paths: list[str]
+    artist: list[str]
+    title: list[str]
+    year: list
+    keys: list[tuple[str, str]]
+    E: np.ndarray  # sound embeddings, L2-normalised
+    G: np.ndarray  # Discogs style scores
+    T: np.ndarray  # mood-theme scores
+    f: dict[str, np.ndarray]  # scalar features
+    styles: list[str]
+    themes: list[str]
+    tags: list[dict] = field(default_factory=list)
+    plays: np.ndarray | None = None
+    last: np.ndarray | None = None
+
+    @property
+    def n(self):
+        return len(self.ids)
+
+    def akey(self, i):
+        return artist_key(self.artist[i])
+
+
+def load(con=None) -> Lib:
+    con = con or db()
+    rows = con.execute("SELECT t.*, f.*, f.genre AS genre_vec FROM tracks t JOIN features f ON f.track_id = t.id WHERE f.ok = 1").fetchall()
+    # Keep one copy per song (flac beats mp3).
+    best = {}
+    for r in rows:
+        k = r["mbid"] or text_key(r["artist"], r["title"])
+        rank = FORMAT_RANK.get(Path(r["path"]).suffix.lower(), 9)
+        if k not in best or rank < best[k][0]:
+            best[k] = (rank, r)
+    rows = [r for _, r in best.values()]
+    E = np.stack([np.frombuffer(r["emb"], np.float16) for r in rows]).astype(np.float32)
+    E /= np.linalg.norm(E, axis=1, keepdims=True) + 1e-9
+    lib = Lib(
+        ids=[r["id"] for r in rows], paths=[r["path"] for r in rows],
+        artist=[r["artist"] or "" for r in rows], title=[r["title"] or "" for r in rows],
+        year=[r["year"] for r in rows], keys=[(r["key"] or "", r["scale"] or "") for r in rows], E=E,
+        G=np.stack([np.frombuffer(r["genre_vec"], np.float16) for r in rows]).astype(np.float32),
+        T=np.stack([np.frombuffer(r["themes"], np.float16) for r in rows]).astype(np.float32),
+        f={c: np.array([r[c] if r[c] is not None else np.nan for r in rows], dtype=np.float32) for c in SCALARS},
+        styles=kv_get(con, "styles", []), themes=kv_get(con, "themes", []),
+    )
+    # Map every copy of a song (e.g. an mp3 twin) onto the kept copy.
+    pos = {tid: i for i, tid in enumerate(lib.ids)}
+    canon = {}
+    for r in con.execute("SELECT id, artist, title, mbid FROM tracks"):
+        k = r["mbid"] or text_key(r["artist"], r["title"])
+        if k in best:
+            canon[r["id"]] = pos[best[k][1]["id"]]
+    # Tags: the song's own MusicBrainz tags plus its artist's tags gathered across the library.
+    own = [defaultdict(float) for _ in rows]
+    by_artist = defaultdict(lambda: defaultdict(float))
+    for r in con.execute("SELECT track_id, tag, weight, source FROM tags WHERE tag != ''"):
+        i = canon.get(r["track_id"])
+        if i is None:
+            continue
+        target = by_artist[lib.akey(i)] if r["source"] == "mb-artist" else own[i]
+        target[r["tag"]] = max(target[r["tag"]], r["weight"])
+    for i in range(lib.n):
+        d = dict(by_artist.get(lib.akey(i), {}))
+        for t, w in own[i].items():
+            d[t] = max(d.get(t, 0), w)
+        lib.tags.append(d)
+    plays, last = np.zeros(lib.n), np.zeros(lib.n)
+    for r in con.execute("SELECT track_id, count, last_ts FROM listens"):
+        i = canon.get(r["track_id"])
+        if i is not None:
+            plays[i] += r["count"]
+            last[i] = max(last[i], r["last_ts"])
+    lib.plays, lib.last = plays, last
+    return lib
+
+
+# ------------------------------------------------------------------ maths helpers
+
+
+def zscore(x: np.ndarray) -> np.ndarray:
+    x = np.nan_to_num(x, nan=float(np.nanmean(x)))
+    return (x - x.mean()) / (x.std() + 1e-9)
+
+
+def pca(X: np.ndarray, dims: int) -> np.ndarray:
+    Xc = X - X.mean(axis=0)
+    _, _, vt = np.linalg.svd(Xc, full_matrices=False)
+    return Xc @ vt[:dims].T
+
+
+def kmeans(X: np.ndarray, k: int, iters: int = 60, seed: int = 7) -> np.ndarray:
+    """k-means++ with a few restarts; returns a cluster label per row."""
+    best, best_inertia = None, np.inf
+    sq = (X ** 2).sum(1)
+    for run in range(4):
+        rng = np.random.default_rng(seed + run)
+        C = [X[rng.integers(len(X))]]
+        d2 = ((X - C[0]) ** 2).sum(1)
+        for _ in range(k - 1):
+            C.append(X[rng.choice(len(X), p=d2 / d2.sum())])
+            d2 = np.minimum(d2, ((X - C[-1]) ** 2).sum(1))
+        C = np.array(C)
+        for _ in range(iters):
+            dist = sq[:, None] - 2 * X @ C.T + (C ** 2).sum(1)[None]
+            lab = dist.argmin(1)
+            newC = np.array([X[lab == j].mean(0) if (lab == j).any() else C[j] for j in range(k)])
+            if np.allclose(newC, C):
+                break
+            C = newC
+        inertia = dist[np.arange(len(X)), lab].sum()
+        if inertia < best_inertia:
+            best, best_inertia = lab, inertia
+    return best
+
+
+_MAJOR = ["B", "F#", "C#", "G#", "D#", "A#", "F", "C", "G", "D", "A", "E"]  # Camelot 1B..12B
+_MINOR = ["G#", "D#", "A#", "F", "C", "G", "D", "A", "E", "B", "F#", "C#"]  # Camelot 1A..12A
+_ENHARMONIC = {"Db": "C#", "Eb": "D#", "Gb": "F#", "Ab": "G#", "Bb": "A#"}
+
+
+def _camelot(k):
+    key, scale = k
+    key = _ENHARMONIC.get(key, key)
+    table = _MAJOR if scale == "major" else _MINOR if scale == "minor" else None
+    return (table.index(key) + 1, scale) if table and key in table else None
+
+
+def _key_dist(a, b) -> float:
+    ca, cb = _camelot(a), _camelot(b)
+    if not ca or not cb:
+        return 0.5
+    steps = min((ca[0] - cb[0]) % 12, (cb[0] - ca[0]) % 12)
+    if ca[1] == cb[1]:
+        return min(steps, 3) / 3
+    return 0.15 if steps == 0 else min(1.0, 0.4 + steps / 3)
+
+
+def _tempo_dist(a: float, b: float) -> float:
+    if not a or not b or math.isnan(a) or math.isnan(b):
+        return 0.5
+    d = min(abs(a - b), abs(2 * a - b), abs(a - 2 * b)) / max(a, b)
+    return min(d / 0.25, 1.0)
+
+
+def flow_order(lib: Lib, idx: list[int], start: int | None = None) -> list[int]:
+    """Greedy nearest-neighbour chain over sound, tempo and key, avoiding back-to-back artists."""
+    idx = list(dict.fromkeys(int(i) for i in idx))
+    if len(idx) <= 2:
+        return idx
+    X = lib.E[idx]
+    sim = X @ X.T
+    n = len(idx)
+    bpm = lib.f["bpm"][idx]
+    cam = [_camelot(lib.keys[i]) for i in idx]
+    D = 1 - sim
+    for a in range(n):
+        for b in range(a + 1, n):
+            extra = 0.12 * _tempo_dist(bpm[a], bpm[b]) + 0.06 * _key_dist(lib.keys[idx[a]], lib.keys[idx[b]])
+            D[a, b] += extra
+            D[b, a] += extra
+    cur = idx.index(start) if start in idx else int(sim.sum(1).argmax())  # most typical song first
+    order, left = [cur], np.ones(n, bool)
+    left[cur] = False
+    artists = [lib.akey(i) for i in idx]
+    while left.any():
+        cand = np.where(left)[0]
+        cand = cand[np.argsort(D[cur, cand])]
+        nxt = next((j for j in cand[:6] if artists[j] != artists[cur]), cand[0])
+        order.append(int(nxt))
+        left[nxt] = False
+        cur = nxt
+    return [idx[j] for j in order]
+
+
+def cap_artists(lib: Lib, idx, per_artist: int) -> list[int]:
+    seen, out = Counter(), []
+    for i in idx:
+        a = lib.akey(i)
+        if seen[a] < per_artist:
+            seen[a] += 1
+            out.append(int(i))
+    return out
+
+
+def leaf(style: str) -> str:
+    return style.split("---")[-1]
+
+
+def top_artists(lib: Lib, idx, k: int = 2) -> list[str]:
+    c = Counter(lib.artist[i] for i in idx if lib.artist[i])
+    return [a for a, _ in c.most_common(k)]
+
+
+# ------------------------------------------------------------------ generators
+
+
+@dataclass
+class Playlist:
+    name: str
+    idx: list[int]
+    note: str = ""
+    start: int | None = None
+
+
+def gen_sound(lib: Lib) -> list[Playlist]:
+    """Cluster every song by sound, so the whole library is covered."""
+    k = max(6, round(lib.n / 110))
+    lab = kmeans(pca(lib.E, 48), k)
+    # Fold tiny clusters into the nearest bigger one.
+    C = np.array([lib.E[lab == j].mean(0) if (lab == j).any() else np.zeros(lib.E.shape[1]) for j in range(k)])
+    sizes = np.bincount(lab, minlength=k)
+    for j in np.where((sizes > 0) & (sizes < 8))[0]:
+        sims = C @ C[j]
+        sims[sizes < 8] = -9
+        lab[lab == j] = int(sims.argmax())
+    mood_cols = ["sad", "happy", "relaxed", "aggressive", "party", "instrumental", "acoustic"]
+    mood_z = {c: zscore(lib.f[c]) for c in mood_cols}
+    out, names = [], Counter()
+    for j in np.unique(lab):
+        idx = [int(i) for i in np.where(lab == j)[0]]
+        g = lib.G[idx].mean(0)
+        top = [leaf(lib.styles[s]) for s in g.argsort()[::-1][:6]]
+        top = list(dict.fromkeys(t for t in top if t not in NEEDS_TAG))[:2]
+        mood = max(mood_cols, key=lambda c: mood_z[c][idx].mean())
+        tag = f" ({mood})" if mood_z[mood][idx].mean() > 0.6 else ""
+        name = f"Sound - {' + '.join(top)}{tag}"
+        names[name] += 1
+        if names[name] > 1:
+            name += f" - {top_artists(lib, idx, 1)[0] if top_artists(lib, idx, 1) else names[name]}"
+        out.append(Playlist(name, idx, note=", ".join(top_artists(lib, idx, 3))))
+    return out
+
+
+def gen_styles(lib: Lib, max_lists: int = 35, min_size: int = 15) -> list[Playlist]:
+    by_leaf = defaultdict(list)  # styles sharing a leaf name under different parents are merged
+    for s, name in enumerate(lib.styles):
+        by_leaf[leaf(name)].append(s)
+    top3 = np.argsort(-lib.G, axis=1)[:, :3]
+    members = {}
+    for lf, cols in by_leaf.items():
+        score = lib.G[:, cols].max(1)
+        nlf = norm(lf)
+        tagged = {i for i in range(lib.n) if lib.tags[i].get(nlf, 0) >= 1 and score[i] >= 0.05}
+        if lf in NEEDS_TAG:
+            sel = tagged
+        else:
+            sel = set(np.where(np.isin(top3, cols).any(1) & (score >= 0.15))[0].tolist())
+            # MusicBrainz tags agree with the style: include even if the audio model was less sure.
+            sel |= tagged
+        if len(sel) >= min_size:
+            members[lf] = sorted(sel, key=lambda i: -score[i])
+    chosen = sorted(members, key=lambda lf: -len(members[lf]))[:max_lists]
+    return [Playlist(f"Style - {lf}", cap_artists(lib, members[lf], 8)[:300]) for lf in chosen]
+
+
+def gen_moods(lib: Lib) -> list[Playlist]:
+    out = []
+    for col, name in MOODS.items():
+        v = np.nan_to_num(lib.f[col])
+        thr = max(0.6, float(np.quantile(v, 0.88)))
+        idx = cap_artists(lib, np.argsort(-v)[: int((v >= thr).sum())], 6)[:200]
+        if len(idx) >= 15:
+            out.append(Playlist(f"Mood - {name}", idx))
+    return out
+
+
+def gen_vibes(lib: Lib, max_lists: int = 16) -> list[Playlist]:
+    cands = []
+    for t, label in enumerate(lib.themes):
+        if label in THEME_SKIP:
+            continue
+        z = zscore(lib.T[:, t])
+        idx = cap_artists(lib, [i for i in np.argsort(-z) if z[i] >= 2.0], 5)[:150]
+        if len(idx) >= 15:
+            cands.append((float(z[idx].mean()), label, idx))
+    cands.sort(key=lambda c: -c[0])
+    return [Playlist(f"Vibe - {label.title()}", idx) for _, label, idx in cands[:max_lists]]
+
+
+def gen_tempo(lib: Lib) -> list[Playlist]:
+    f = lib.f
+    bpm = np.nan_to_num(f["bpm"], nan=100)
+    beat = np.where(bpm < 90, bpm * 2, bpm)
+    energy = zscore(f["danceable"]) + zscore(f["party"]) + zscore(f["aggressive"]) + zscore(f["engagement"]) + zscore(f["loudness"])
+    workout = [i for i in np.argsort(-energy) if 115 <= beat[i] <= 180]
+    calm = np.argsort(-(zscore(f["relaxed"]) + zscore(f["acoustic"]) - 0.5 * energy))
+    focus_score = 2 * zscore(f["instrumental"]) - zscore(f["aggressive"]) - 0.5 * zscore(f["sad"])
+    focus = [i for i in np.argsort(-focus_score) if f["instrumental"][i] >= 0.6]
+    return [
+        Playlist("Tempo - Workout", cap_artists(lib, workout, 4)[:120]),
+        Playlist("Tempo - Wind Down", cap_artists(lib, calm, 4)[:120]),
+        Playlist("Tempo - Focus", cap_artists(lib, focus, 5)[:150]),
+    ]
+
+
+def gen_eras(lib: Lib) -> list[Playlist]:
+    dec = defaultdict(list)
+    for i, y in enumerate(lib.year):
+        if y and 1900 < y < 2100:
+            dec[y // 10 * 10].append(i)
+    return [Playlist(f"Era - {d}s", idx) for d, idx in sorted(dec.items()) if len(idx) >= 15]
+
+
+def radio(lib: Lib, seed: int, size: int, per_artist: int = 3) -> list[int]:
+    """The songs most like the seed: mostly sound embedding, partly style profile."""
+    g = lib.G / (np.linalg.norm(lib.G, axis=1, keepdims=True) + 1e-9)
+    sim = 0.75 * (lib.E @ lib.E[seed]) + 0.25 * (g @ g[seed])
+    order = [i for i in np.argsort(-sim) if i != seed]
+    return [seed] + cap_artists(lib, order, per_artist)[: size - 1]
+
+
+def gen_you(lib: Lib, radios: int = 5) -> list[Playlist]:
+    if lib.plays is None or lib.plays.sum() == 0:
+        return []
+    out = []
+    played = np.where(lib.plays > 0)[0]
+    repeat = [int(i) for i in np.argsort(-lib.plays) if lib.plays[i] >= 3]
+    if len(repeat) >= 10:
+        out.append(Playlist("You - On Repeat", repeat[:100]))
+    # Owned but never scrobbled songs that sit closest to what you play most.
+    w = np.log1p(lib.plays[played])
+    taste = (lib.E[played] * w[:, None]).sum(0)
+    taste /= np.linalg.norm(taste)
+    unplayed = np.where(lib.plays == 0)[0]
+    gems = unplayed[np.argsort(-(lib.E[unplayed] @ taste))]
+    out.append(Playlist("You - Hidden Gems", cap_artists(lib, gems, 3)[:100]))
+    cutoff = time.time() - 45 * 86400
+    forgotten = [int(i) for i in np.argsort(-lib.plays) if lib.plays[i] >= 4 and lib.last[i] < cutoff]
+    if len(forgotten) >= 10:
+        out.append(Playlist("You - Forgotten Favourites", forgotten[:100]))
+    used = set()
+    for i in np.argsort(-lib.plays):
+        if len(used) >= radios or lib.plays[i] < 2:
+            break
+        if lib.akey(i) in used:
+            continue
+        used.add(lib.akey(i))
+        out.append(Playlist(f"Radio - {lib.artist[i]} - {lib.title[i]}", radio(lib, int(i), 50), start=int(i)))
+    return out
+
+
+# ------------------------------------------------------------------ output
+
+
+def _rel(path: str) -> str:
+    rel = os.path.relpath(LIBRARY / path, PL_BASE)
+    return rel.replace(os.sep, SLASH)
+
+
+def write_playlist(lib: Lib, pl: Playlist) -> str:
+    idx = flow_order(lib, pl.idx, pl.start)
+    fname = safe_name(pl.name) + ".m3u8"
+    lines = ["#EXTM3U", f"#PLAYLIST:{pl.name}"]
+    for i in idx:
+        lines += [f"#EXTINF:-1,{lib.artist[i]} - {lib.title[i]}", _rel(lib.paths[i])]
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / fname).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return fname
+
+
+def record(group: str, files: list[str], replace: bool) -> None:
+    """Remember files this tool wrote. With replace, delete this group's old files that were not rewritten."""
+    m = json.loads(MANIFEST.read_text("utf-8")) if MANIFEST.exists() else {}
+    old = set(m.get(group, []))
+    if replace:
+        for f in old - set(files):
+            if (OUT / f).exists():
+                (OUT / f).unlink()
+        m[group] = sorted(set(files))
+    else:
+        m[group] = sorted(old | set(files))
+    DATA.mkdir(exist_ok=True)
+    MANIFEST.write_text(json.dumps(m, indent=1, ensure_ascii=False), "utf-8")
+
+
+def build(dry_run: bool = False) -> None:
+    lib = load()
+    if lib.n < 50:
+        print("build: not enough analysed songs yet; run `mine analyze` first")
+        return
+    gens = [gen_sound, gen_styles, gen_moods, gen_vibes, gen_tempo, gen_eras, gen_you]
+    playlists = [pl for g in gens for pl in g(lib)]
+    covered, report, files = set(), [], []
+    for pl in playlists:
+        covered |= set(pl.idx)
+        report.append(f"{len(pl.idx):4}  {pl.name}" + (f"   [{pl.note}]" if pl.note else ""))
+        if not dry_run:
+            files.append(write_playlist(lib, pl))
+    if not dry_run:
+        record("build", files, replace=True)
+        REPORTS.mkdir(parents=True, exist_ok=True)
+        (REPORTS / "build.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
+    print("\n".join(report))
+    print(f"\nbuild: {len(playlists)} playlists, {len(covered)}/{lib.n} songs covered" + ("" if dry_run else f" -> {OUT}"))
+
+
+def find_seed(lib: Lib, query: str) -> int | None:
+    q = norm(query)
+    best, best_score = None, 0.0
+    for i in range(lib.n):
+        hay = norm(f"{lib.artist[i]} {lib.title[i]}")
+        if q == norm(lib.title[i]) or q == hay:
+            score = 3.0
+        elif q in hay:
+            score = 2.0 + len(q) / (len(hay) + 1)
+        else:
+            words = q.split()
+            score = sum(w in hay.split() for w in words) / max(len(words), 1)
+        score += 0.001 * lib.plays[i]
+        if score > best_score:
+            best, best_score = i, score
+    return best if best_score >= 0.6 else None
+
+
+def radio_cmd(query: str, size: int) -> None:
+    lib = load()
+    seed = find_seed(lib, query)
+    if seed is None:
+        print(f"radio: no song matches '{query}'")
+        return
+    pl = Playlist(f"Radio - {lib.artist[seed]} - {lib.title[seed]}", radio(lib, seed, size), start=seed)
+    f = write_playlist(lib, pl)
+    record("radio", [f], replace=False)
+    print(f"radio: {len(pl.idx)} songs like '{lib.artist[seed]} - {lib.title[seed]}' -> {f}")
+
+
+def stats() -> None:
+    con = db()
+    q = lambda s: con.execute(s).fetchone()[0]
+    print(f"tracks:   {q('SELECT COUNT(*) FROM tracks')}")
+    print(f"analysed: {q('SELECT COUNT(*) FROM features WHERE ok = 1')}   failed: {q('SELECT COUNT(*) FROM features WHERE ok = 0')}")
+    print(f"tagged:   {q('SELECT COUNT(DISTINCT track_id) FROM tags WHERE tag != ' + chr(39) * 2)}")
+    print(f"played:   {q('SELECT COUNT(*) FROM listens')}")
+    for r in con.execute("SELECT t.path, f.err FROM features f JOIN tracks t ON t.id = f.track_id WHERE f.ok = 0 LIMIT 10"):
+        print(f"  failed: {r[0]}: {r[1]}")

@@ -1,0 +1,129 @@
+"""Read tags of every audio file into the database (read-only; files are never written)."""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+import mutagen
+
+from .common import AUDIO_EXT, LIBRARY, OUT, db, text_key
+
+
+def _first(tags, key: str) -> str:
+    v = tags.get(key) if tags else None
+    if not v:
+        return ""
+    return str(v[0]).strip() if isinstance(v, list) else str(v).strip()
+
+
+def read_tags(path: Path) -> dict | None:
+    try:
+        m = mutagen.File(path, easy=True)
+    except Exception:
+        return None
+    if m is None:
+        return None
+    t = m.tags or {}
+    artist = _first(t, "artist") or _first(t, "albumartist")
+    title = _first(t, "title")
+    if not title:
+        # Fall back to the "Title - Artist" file naming used in this library.
+        if " - " in path.stem:
+            title, artist = (x.strip() for x in path.stem.rsplit(" - ", 1))
+        else:
+            title = path.stem
+    year = re.match(r"\d{4}", _first(t, "date") or _first(t, "originaldate"))
+    return dict(
+        artist=artist,
+        title=title,
+        album=_first(t, "album"),
+        albumartist=_first(t, "albumartist"),
+        genre=_first(t, "genre"),
+        year=int(year.group()) if year else None,
+        mbid=_first(t, "musicbrainz_trackid").lower(),
+        isrc=_first(t, "isrc").upper().replace("-", ""),
+        artist_mbid=_first(t, "musicbrainz_artistid").lower(),
+        duration=float(getattr(m.info, "length", 0) or 0),
+    )
+
+
+def scan(rescan: bool = False) -> None:
+    con = db()
+    known = {r["path"]: (r["id"], r["sig"]) for r in con.execute("SELECT id, path, sig FROM tracks")}
+    seen, read, new_ids = set(), 0, []
+    skip = {".stfolder", ".stversions", OUT.name, "mined-playlists"}
+    for dirpath, dirnames, filenames in os.walk(LIBRARY):
+        dirnames[:] = [d for d in dirnames if d not in skip]
+        for fn in filenames:
+            p = Path(dirpath) / fn
+            if p.suffix.lower() not in AUDIO_EXT:
+                continue
+            rel = p.relative_to(LIBRARY).as_posix()
+            st = p.stat()
+            sig = f"{st.st_size}:{int(st.st_mtime)}"
+            seen.add(rel)
+            old = known.get(rel)
+            if old and old[1] == sig and not rescan:
+                continue
+            tags = read_tags(p)
+            read += 1
+            if tags is None:
+                continue
+            if old:
+                # Re-tagged file (e.g. by Picard): update tags; the audio analysis stays valid.
+                con.execute(
+                    "UPDATE tracks SET sig=:sig, artist=:artist, title=:title, album=:album, albumartist=:albumartist,"
+                    " genre=:genre, year=:year, mbid=:mbid, isrc=:isrc, artist_mbid=:artist_mbid, duration=:duration"
+                    " WHERE id=:id",
+                    dict(tags, sig=sig, id=old[0]),
+                )
+            else:
+                cur = con.execute(
+                    "INSERT INTO tracks (path, sig, artist, title, album, albumartist, genre, year, mbid, isrc, artist_mbid, duration)"
+                    " VALUES (:path, :sig, :artist, :title, :album, :albumartist, :genre, :year, :mbid, :isrc, :artist_mbid, :duration)",
+                    dict(tags, path=rel, sig=sig),
+                )
+                new_ids.append(cur.lastrowid)
+    reused = reuse_analysis(con, new_ids)
+    gone = [known[p][0] for p in known if p not in seen]
+    con.executemany("DELETE FROM tracks WHERE id=?", [(i,) for i in gone])
+    con.commit()
+    total = con.execute("SELECT COUNT(*) FROM tracks").fetchone()[0]
+    print(f"scan: {total} tracks ({read} read, {len(new_ids)} new, {reused} of them already analysed"
+          f" as a moved/converted copy, {len(gone)} gone)")
+
+
+def _identity(r) -> str:
+    return r["mbid"] or text_key(r["artist"], r["title"])
+
+
+def reuse_analysis(con, new_ids: list[int]) -> int:
+    """Give new files the analysis of a song already analysed, so moves and
+    flac->mp3 conversions are not analysed again.
+
+    A match is either the same file name and size (a move), or the same
+    MusicBrainz recording (or artist + title) with a length within 2 seconds
+    (a conversion or another copy). Runs before vanished files are removed,
+    so a moved file's old entry is still there to copy from.
+    """
+    if not new_ids:
+        return 0
+    by_file, by_ident = {}, {}
+    for r in con.execute("SELECT t.* FROM tracks t JOIN features f ON f.track_id = t.id WHERE f.ok = 1"):
+        by_file.setdefault((r["path"].rsplit("/", 1)[-1], r["sig"].split(":")[0]), r["id"])
+        by_ident.setdefault(_identity(r), []).append((r["id"], r["duration"] or 0))
+    from .analyze import COLS
+
+    cols = ", ".join(c for c in COLS if c != "track_id")
+    reused = 0
+    for tid in new_ids:
+        r = con.execute("SELECT * FROM tracks WHERE id = ?", (tid,)).fetchone()
+        src = by_file.get((r["path"].rsplit("/", 1)[-1], r["sig"].split(":")[0]))
+        if src is None:
+            src = next((i for i, d in by_ident.get(_identity(r), []) if abs(d - (r["duration"] or 0)) <= 2), None)
+        if src is not None:
+            con.execute(f"INSERT OR REPLACE INTO features (track_id, {cols}) SELECT ?, {cols} FROM features WHERE track_id = ?", (tid, src))
+            reused += 1
+    return reused

@@ -1,0 +1,6 @@
+# personal settings and everything generated per user
+config.cmd
+data/
+models/
+__pycache__/
+*.pyc
