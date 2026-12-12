@@ -6,8 +6,9 @@ there is `.m3u8` files in one output folder.
 
 ```
 music files ──scan──▶ ┌──────────────┐ ──build──▶ automatic playlists
-ListenBrainz ─enrich─▶ │  library.db  │ ──radio──▶ "songs like X"
-audio ──────analyze──▶ └──────────────┘ ──crowd──▶ themed playlists
+ListenBrainz ─enrich─▶ │              │ ──radio──▶ "songs like X"
+audio ──────analyze──▶ │  library.db  │ ──find───▶ "songs matching a description"
+audio ─────────deep──▶ └──────────────┘ ──crowd──▶ themed playlists
                                 ▲                     ▲
                                 └─ Deezer / ListenBrainz public playlists
 ```
@@ -28,7 +29,15 @@ Songs are identified by path, but analysis results move with the song:
 | File deleted | removed from the database |
 
 When the same song exists in several formats, playlists use the best one
-(flac > wv/ape > m4a > opus/ogg > mp3).
+(flac > wv/ape > m4a > opus/ogg > mp3). Copies are recognised by MusicBrainz
+ID or artist + title, and also when only the title matches but the length
+agrees within 3 s and the audio embeddings are very similar (≥ 0.93), which
+catches an artist written two ways (romaji and Japanese) or a "feat." variant.
+
+When a move or conversion is detected, `scan` also rewrites the paths in every
+playlist file this tool wrote (crowd, radio and find ones are not regenerated
+by `build`), and drops entries whose file was deleted. Playlists it did not
+write are never touched.
 
 ## 2. enrich: data from ListenBrainz
 
@@ -63,16 +72,40 @@ Analysis can be stopped at any time; finished songs are saved every 25.
 Files that cannot be decoded are recorded as failed and skipped next time
 (`analyze --retry-failed` tries them again).
 
-## 4. build: automatic playlists
+## 4. deep: larger models
+
+A second pass, also once per song, with two Hugging Face models on PyTorch (CPU,
+about 0.8 songs/s with 7 processes x 2 threads). Both look at the middle 30 s.
+
+| Model | Output |
+|---|---|
+| CLAP, `laion/larger_clap_general` | a 512-number embedding shared by audio and text: "sad piano ballad" lands near sad piano songs |
+| MAEST, `mtg-upf/discogs-maest-30s-pw-129e-519l` | 519 Discogs style scores; a transformer that is more accurate than EffNet's 400 |
+
+`laion/larger_clap_music` would seem the obvious CLAP, but its text branch is
+broken on the Hub (every sentence gets the same embedding), so the general
+model is used; it was also trained on music and works well on it.
+
+MAEST's input (96-band log mel spectrogram, 16 kHz) is computed in
+`pm/deep.py` with transformers' audio utilities, matching the model's
+preprocessing settings, so the repo's custom Python code is never run.
+Models are cached in the HF folder from `config.cmd` (about 1.1 GB).
+
+## 5. build: automatic playlists
 
 All generators work on the analysed songs (one copy per song).
+
+**Similarity** everywhere (clusters, radio, flow order, hidden gems, crowd
+expansion) uses the EffNet and CLAP embeddings together, weighted equally:
+EffNet captures timbre and production, CLAP broader character. **Style scores**
+come from MAEST once every song has been through `deep`, otherwise from EffNet.
 
 | Prefix | Method |
 |---|---|
 | **Sound** | k-means on the embeddings (reduced to 48 dimensions with PCA), about one cluster per 110 songs; clusters under 8 songs join their nearest neighbour. Every song is in exactly one, so the whole library is covered. Named after the cluster's top two styles, plus a mood when the cluster stands out for it. |
 | **Style** | songs whose top-3 Discogs styles include the style with score ≥ 0.15, plus songs whose MusicBrainz tags name the style. Styles sharing a name under different parents are merged. K-pop is over-predicted by the model, so it needs tag support. Kept when ≥ 15 songs; the 35 largest. |
 | **Mood** | songs above both 0.6 and the library's 88th percentile for that mood |
-| **Vibe** | mood/theme scores at least 2 standard deviations above the library average; themes about media use (advertising, trailer, ...) are skipped |
+| **Vibe** | one per line of `vibes.txt` (`Name | description`): songs whose CLAP match to the description is at least 1.8 standard deviations above the library average, up to 80, at most 4 per artist. Before `deep` has run, MTG-Jamendo theme labels are used instead. |
 | **Tempo** | Workout: highest combined danceability, party, aggression, engagement and loudness, at 115–180 BPM. Wind Down: relaxed + acoustic, low energy. Focus: instrumental, calm. |
 | **Era** | decade from the date tag |
 | **You** | On Repeat: played 3+ times. Hidden Gems: never-played songs closest to the play-weighted average embedding of what you play. Forgotten Favourites: played 4+ times, not in the last 45 days. |
@@ -99,6 +132,14 @@ Playlists are UTF-8 `.m3u8` files listing only paths (no `#EXTINF`; players read
 remembers what it wrote (`data/generated.json`) and deletes only its own
 outdated files. `radio` and `crowd` playlists are kept until you delete them.
 
+## find: playlists from a description
+
+`find "sad piano for late night" "warm bossa nova"` scores every song by CLAP
+similarity to each text and takes the best 60 (`--size`; at most 3 per artist),
+ordered for flow, one playlist per description.
+Descriptions of sound work best (instruments, mood, genre, tempo); facts CLAP
+cannot hear, like a song's year or language, work poorly.
+
 ## crowd: playlists from other people
 
 1. Search Deezer (`/search/playlist`) and ListenBrainz (`/1/playlist/search`)
@@ -110,7 +151,8 @@ outdated files. `radio` and `crowd` playlists are kept until you delete them.
    for songs near its top. Once 25+ songs have 2 or more votes, songs with a
    single vote are dropped.
 4. Expand: songs whose embedding is as close to the vote-weighted centre as a
-   typical pick are added (up to half as many), so songs no public playlist
+   typical pick, and whose CLAP match to the theme text is above average
+   (z ≥ 0.5), are added (up to half as many), so songs no public playlist
    lists can join.
 5. A report lists the public playlists that overlap most with the library and
    songs that kept appearing but are not in it.

@@ -86,20 +86,25 @@ def scan(rescan: bool = False) -> None:
                     dict(tags, path=rel, sig=sig),
                 )
                 new_ids.append(cur.lastrowid)
-    reused = reuse_analysis(con, new_ids)
+    reused, moves = reuse_analysis(con, new_ids, seen)
     gone = [known[p][0] for p in known if p not in seen]
     con.executemany("DELETE FROM tracks WHERE id=?", [(i,) for i in gone])
     con.commit()
     total = con.execute("SELECT COUNT(*) FROM tracks").fetchone()[0]
     print(f"scan: {total} tracks ({read} read, {len(new_ids)} new, {reused} of them already analysed"
           f" as a moved/converted copy, {len(gone)} gone)")
+    if moves or gone:
+        # Playlists that build does not regenerate (crowd, radio, find) still hold old paths.
+        from .build import relink
+
+        relink(moves)
 
 
 def _identity(r) -> str:
     return r["mbid"] or text_key(r["artist"], r["title"])
 
 
-def reuse_analysis(con, new_ids: list[int]) -> int:
+def reuse_analysis(con, new_ids: list[int], seen: set[str]) -> tuple[int, dict[str, str]]:
     """Give new files the analysis of a song already analysed, so moves and
     flac->mp3 conversions are not analysed again.
 
@@ -107,17 +112,20 @@ def reuse_analysis(con, new_ids: list[int]) -> int:
     MusicBrainz recording (or artist + title) with a length within 2 seconds
     (a conversion or another copy). Runs before vanished files are removed,
     so a moved file's old entry is still there to copy from.
+
+    Returns the number of reused analyses and {old path: new path} for songs
+    whose old file is gone (moved, renamed, or converted and the original removed).
     """
     if not new_ids:
-        return 0
+        return 0, {}
     by_file, by_ident = {}, {}
     for r in con.execute("SELECT t.* FROM tracks t JOIN features f ON f.track_id = t.id WHERE f.ok = 1"):
         by_file.setdefault((r["path"].rsplit("/", 1)[-1], r["sig"].split(":")[0]), r["id"])
         by_ident.setdefault(_identity(r), []).append((r["id"], r["duration"] or 0))
-    from .analyze import COLS
-
-    cols = ", ".join(c for c in COLS if c != "track_id")
-    reused = 0
+    # Every analysis column (both passes), whatever the schema holds now.
+    cols = ", ".join(r[1] for r in con.execute("PRAGMA table_info(features)") if r[1] != "track_id")
+    reused, moves = 0, {}
+    path_of = {}
     for tid in new_ids:
         r = con.execute("SELECT * FROM tracks WHERE id = ?", (tid,)).fetchone()
         src = by_file.get((r["path"].rsplit("/", 1)[-1], r["sig"].split(":")[0]))
@@ -126,4 +134,8 @@ def reuse_analysis(con, new_ids: list[int]) -> int:
         if src is not None:
             con.execute(f"INSERT OR REPLACE INTO features (track_id, {cols}) SELECT ?, {cols} FROM features WHERE track_id = ?", (tid, src))
             reused += 1
-    return reused
+            if src not in path_of:
+                path_of[src] = con.execute("SELECT path FROM tracks WHERE id = ?", (src,)).fetchone()[0]
+            if path_of[src] not in seen:
+                moves[path_of[src]] = r["path"]
+    return reused, moves

@@ -126,6 +126,12 @@ def crowd(theme: str, playlists: int = 25, expand: bool = True) -> None:
         centre /= np.linalg.norm(centre)
         sims = lib.E @ centre
         floor = float(np.quantile(sims[core], 0.5))  # at least as close as a typical crowd pick
+        if lib.C is not None:
+            # Also require that the song fits the theme's words (CLAP), not just the picks' sound.
+            from .build import text_scores
+
+            fit = text_scores(lib, theme)
+            sims = np.where(fit >= 0.5, sims, -1.0)
         others = [int(i) for i in np.argsort(-sims) if sims[i] >= floor and i not in votes]
         added = cap_artists(lib, others, 2)[: max(10, len(core) // 2)]
     f = write_playlist(lib, Playlist(f"Crowd - {theme}", core + added))

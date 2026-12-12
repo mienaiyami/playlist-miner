@@ -54,12 +54,13 @@ class Lib:
     title: list[str]
     year: list
     keys: list[tuple[str, str]]
-    E: np.ndarray  # sound embeddings, L2-normalised
-    G: np.ndarray  # Discogs style scores
+    E: np.ndarray  # similarity space: EffNet + CLAP embeddings, L2-normalised
+    G: np.ndarray  # Discogs style scores (MAEST when available, else EffNet)
     T: np.ndarray  # mood-theme scores
     f: dict[str, np.ndarray]  # scalar features
     styles: list[str]
     themes: list[str]
+    C: np.ndarray | None = None  # CLAP audio embeddings (zeros where missing), for text search
     tags: list[dict] = field(default_factory=list)
     plays: np.ndarray | None = None
     last: np.ndarray | None = None
@@ -74,6 +75,9 @@ class Lib:
 
 def load(con=None) -> Lib:
     con = con or db()
+    from .deep import ensure_columns
+
+    ensure_columns(con)
     rows = con.execute("SELECT t.*, f.*, f.genre AS genre_vec FROM tracks t JOIN features f ON f.track_id = t.id WHERE f.ok = 1").fetchall()
     # Keep one copy per song (flac beats mp3).
     best = {}
@@ -83,16 +87,27 @@ def load(con=None) -> Lib:
         if k not in best or rank < best[k][0]:
             best[k] = (rank, r)
     rows = [r for _, r in best.values()]
+    rows, dupes = _drop_same_audio(rows)
+    for k, (rank, r) in list(best.items()):
+        if r["id"] in dupes:
+            best[k] = (rank, dupes[r["id"]])  # copies' plays and tags go to the kept song
     E = np.stack([np.frombuffer(r["emb"], np.float16) for r in rows]).astype(np.float32)
     E /= np.linalg.norm(E, axis=1, keepdims=True) + 1e-9
+    C = np.stack([np.frombuffer(r["clap"], np.float16) if r["clap"] else np.zeros(512, np.float16) for r in rows]).astype(np.float32)
+    has_clap = np.linalg.norm(C, axis=1) > 0
+    # Similarity uses both embeddings equally (EffNet: timbre/production, CLAP: broader character).
+    X = np.hstack([E * np.sqrt(0.5), C * np.sqrt(0.5)])
+    X /= np.linalg.norm(X, axis=1, keepdims=True) + 1e-9
+    use_maest = all(r["maest"] for r in rows)
+    styles = kv_get(con, "maest_styles", []) if use_maest else kv_get(con, "styles", [])
+    G = np.stack([np.frombuffer(r["maest"] if use_maest else r["genre_vec"], np.float16) for r in rows]).astype(np.float32)
     lib = Lib(
         ids=[r["id"] for r in rows], paths=[r["path"] for r in rows],
         artist=[r["artist"] or "" for r in rows], title=[r["title"] or "" for r in rows],
-        year=[r["year"] for r in rows], keys=[(r["key"] or "", r["scale"] or "") for r in rows], E=E,
-        G=np.stack([np.frombuffer(r["genre_vec"], np.float16) for r in rows]).astype(np.float32),
+        year=[r["year"] for r in rows], keys=[(r["key"] or "", r["scale"] or "") for r in rows], E=X, G=G,
         T=np.stack([np.frombuffer(r["themes"], np.float16) for r in rows]).astype(np.float32),
         f={c: np.array([r[c] if r[c] is not None else np.nan for r in rows], dtype=np.float32) for c in SCALARS},
-        styles=kv_get(con, "styles", []), themes=kv_get(con, "themes", []),
+        styles=styles, themes=kv_get(con, "themes", []), C=C if has_clap.any() else None,
     )
     # Map every copy of a song (e.g. an mp3 twin) onto the kept copy.
     pos = {tid: i for i, tid in enumerate(lib.ids)}
@@ -123,6 +138,33 @@ def load(con=None) -> Lib:
             last[i] = max(last[i], r["last_ts"])
     lib.plays, lib.last = plays, last
     return lib
+
+
+def _drop_same_audio(rows):
+    """Drop copies the tags don't reveal, e.g. one song with the artist written
+    in romaji and in Japanese: same title, same length and very similar audio.
+    Returns the kept rows and {dropped id: kept row}."""
+    from .common import title_key
+
+    groups = defaultdict(list)
+    for r in rows:
+        groups[title_key(r["title"] or "")].append(r)
+    drop = {}
+    for g in groups.values():
+        if len(g) < 2:
+            continue
+        g = sorted(g, key=lambda r: FORMAT_RANK.get(Path(r["path"]).suffix.lower(), 9))
+        vec = [np.frombuffer(r["emb"], np.float16).astype(np.float32) for r in g]
+        vec = [v / (np.linalg.norm(v) + 1e-9) for v in vec]
+        for j in range(1, len(g)):
+            for k in range(j):
+                # Different releases/encodes shift the analysed segment a little, so the
+                # audio match is loose (0.93) but the length must agree within 3 s.
+                same_len = abs((g[j]["duration"] or 0) - (g[k]["duration"] or 0)) <= 3
+                if g[k]["id"] not in drop and same_len and float(vec[j] @ vec[k]) >= 0.93:
+                    drop[g[j]["id"]] = g[k]
+                    break
+    return [r for r in rows if r["id"] not in drop], drop
 
 
 # ------------------------------------------------------------------ maths helpers
@@ -315,7 +357,44 @@ def gen_moods(lib: Lib) -> list[Playlist]:
     return out
 
 
-def gen_vibes(lib: Lib, max_lists: int = 16) -> list[Playlist]:
+VIBES_FILE = Path(__file__).resolve().parents[1] / "vibes.txt"
+_clap = None
+
+
+def clap_text(texts: list[str]) -> np.ndarray:
+    global _clap
+    if _clap is None:
+        from .deep import Clap
+
+        _clap = Clap()
+    return _clap.text(texts)
+
+
+def text_scores(lib: Lib, query: str) -> np.ndarray:
+    """How well each song matches a description (CLAP), as z-scores over the library."""
+    s = lib.C @ clap_text([query])[0]
+    s[np.linalg.norm(lib.C, axis=1) == 0] = s.min()
+    return zscore(s)
+
+
+def gen_vibes(lib: Lib) -> list[Playlist]:
+    """One playlist per line of vibes.txt ("Name | description"), matched by CLAP."""
+    if lib.C is None or not VIBES_FILE.exists():
+        return gen_themes(lib)
+    out = []
+    for line in VIBES_FILE.read_text("utf-8").splitlines():
+        if "|" not in line or line.lstrip().startswith("#"):
+            continue
+        name, prompt = (x.strip() for x in line.split("|", 1))
+        z = text_scores(lib, prompt)
+        idx = cap_artists(lib, [i for i in np.argsort(-z) if z[i] >= 1.8], 4)[:80]
+        if len(idx) >= 15:
+            out.append(Playlist(f"Vibe - {name}", idx))
+    return out
+
+
+def gen_themes(lib: Lib, max_lists: int = 16) -> list[Playlist]:
+    """Fallback before the deep pass: MTG-Jamendo mood/theme labels."""
     cands = []
     for t, label in enumerate(lib.themes):
         if label in THEME_SKIP:
@@ -423,6 +502,39 @@ def record(group: str, files: list[str], replace: bool) -> None:
     MANIFEST.write_text(json.dumps(m, indent=1, ensure_ascii=False), "utf-8")
 
 
+def relink(moves: dict[str, str]) -> None:
+    """Point this tool's playlist files at moved files, and drop entries whose file is gone.
+
+    Only files listed in the manifest (written by this tool) are touched.
+    `moves` maps old to new library-relative paths ('/'-separated).
+    """
+    m = json.loads(MANIFEST.read_text("utf-8")) if MANIFEST.exists() else {}
+    fixed = dropped = 0
+    for fname in sorted({f for files in m.values() for f in files}):
+        p = OUT / fname
+        if not p.exists():
+            continue
+        lines, changed = [], False
+        for line in p.read_text("utf-8").splitlines():
+            if not line or line.startswith("#"):
+                lines.append(line)
+                continue
+            lib_rel = Path(os.path.normpath(PL_BASE / line.replace("\\", "/"))).relative_to(LIBRARY).as_posix()
+            if lib_rel in moves:
+                lines.append(_rel(moves[lib_rel]))
+                fixed += 1
+                changed = True
+            elif (LIBRARY / lib_rel).exists():
+                lines.append(line)
+            else:
+                dropped += 1
+                changed = True
+        if changed:
+            p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if fixed or dropped:
+        print(f"relink: {fixed} moved entries updated, {dropped} entries for deleted files removed")
+
+
 def build(dry_run: bool = False) -> None:
     lib = load()
     if lib.n < 50:
@@ -474,6 +586,21 @@ def radio_cmd(query: str, size: int) -> None:
     print(f"radio: {len(pl.idx)} songs like '{lib.artist[seed]} - {lib.title[seed]}' -> {f}")
 
 
+def find_cmd(queries: list[str], size: int) -> None:
+    lib = load()
+    if lib.C is None:
+        print("find: run `mine deep` first (CLAP embeddings are missing)")
+        return
+    for query in queries:
+        z = text_scores(lib, query)
+        idx = cap_artists(lib, np.argsort(-z), 3)[:size]
+        f = write_playlist(lib, Playlist(f"Find - {query}", idx))
+        record("find", [f], replace=False)
+        print(f"find: {len(idx)} songs for '{query}' -> {f}")
+        for i in idx[:8]:
+            print(f"   {z[i]:4.1f}  {lib.artist[i]} - {lib.title[i]}")
+
+
 def stats() -> None:
     con = db()
     q = lambda s: con.execute(s).fetchone()[0]
@@ -481,5 +608,9 @@ def stats() -> None:
     print(f"analysed: {q('SELECT COUNT(*) FROM features WHERE ok = 1')}   failed: {q('SELECT COUNT(*) FROM features WHERE ok = 0')}")
     print(f"tagged:   {q('SELECT COUNT(DISTINCT track_id) FROM tags WHERE tag != ' + chr(39) * 2)}")
     print(f"played:   {q('SELECT COUNT(*) FROM listens')}")
+    from .deep import ensure_columns
+
+    ensure_columns(con)
+    print(f"deep:     {q('SELECT COUNT(*) FROM features WHERE clap IS NOT NULL')}   failed: {q('SELECT COUNT(*) FROM features WHERE deep_err IS NOT NULL')}")
     for r in con.execute("SELECT t.path, f.err FROM features f JOIN tracks t ON t.id = f.track_id WHERE f.ok = 0 LIMIT 10"):
         print(f"  failed: {r[0]}: {r[1]}")

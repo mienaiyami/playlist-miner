@@ -11,26 +11,33 @@ How it works, in detail: [docs/how-it-works.md](docs/how-it-works.md).
 ## Setup
 
 1. Copy `config.example.cmd` to `config.cmd` and set the music folder, a models
-   folder and (optionally) your ListenBrainz user name.
+   folder, a Hugging Face cache folder (CLAP and MAEST, ~1.1 GB, downloaded on
+   first use) and (optionally) your ListenBrainz user name.
 2. Download the models (about 26 MB) into the models folder. In Git Bash:
 
        cd /path/to/models/essentia
        for rel in $(cat /path/to/playlist-miner/models.txt); do for ext in onnx json; do
          curl -sfLO "https://essentia.upf.edu/models/$rel.$ext"; done; done
 
-3. Build the image (~430 MB): `docker build -t playlist-miner .`
-4. `mine.cmd update`. The first run analyses every song (about 2 songs/s).
-   Later runs only analyse new songs.
+3. Build the image (~1.6 GB, CPU-only PyTorch): `docker build -t playlist-miner .`
+4. `mine.cmd update`. The first run analyses every song: about 2 songs/s for
+   `analyze`, 0.8 songs/s for `deep`. Later runs only analyse new songs;
+   moved, renamed and converted files keep their analysis.
 
 ## Commands
 
-    mine.cmd update                       scan + enrich + analyze + build: the usual command
+    mine.cmd update                       scan + enrich + analyze + deep + build: the usual command
+    mine.cmd find "sad piano for late night" "warm bossa nova"   songs matching descriptions (offline)
     mine.cmd radio "song title"           songs that sound like one song
     mine.cmd crowd "rainy day" "city pop" playlists from public playlists on a theme
     mine.cmd stats                        what the database knows
 
 The steps of `update` also run alone: `scan`, `enrich`, `analyze`
-(`--retry-failed`, `--workers N`), `build` (`--dry-run`).
+(`--retry-failed`, `--workers N`), `deep` (`--workers N --threads N`),
+`build` (`--dry-run`).
+
+Vibe playlists are defined in `vibes.txt`, one `Name | description` per line.
+Edit it and run `mine.cmd build`.
 
 ## Output
 
@@ -42,11 +49,12 @@ they keep working on a synced phone. Names start with a family:
 | Sound | the whole library grouped by how it sounds |
 | Style | Discogs styles heard in the audio (Synthwave, City Pop, Shoegaze, ...) |
 | Mood | happy, sad, relaxed, aggressive, party, acoustic, instrumental, danceable |
-| Vibe | dreamy, dark, epic, uplifting, ... |
+| Vibe | your descriptions in `vibes.txt`: dreamy, late night drive, sad piano, ... |
 | Tempo | workout, wind down, focus |
 | Era | decades |
 | You | on repeat, hidden gems, forgotten favourites (needs ListenBrainz) |
 | Radio | songs like your most played ones, or any song via `radio` |
+| Find | from `find` |
 | Crowd | from `crowd` |
 
 Playlist sizes follow the music; songs are ordered so each one flows into the
@@ -56,5 +64,8 @@ next (similar sound, tempo and key). `build` replaces only the files it made;
 
 ## Removing it
 
-Delete this folder and the models folder, then `docker rmi playlist-miner`.
+A `mine` PowerShell function calling `mine.cmd` saves typing:
+`function mine { & "C:\path\to\playlist-miner\mine.cmd" @args }` in `$PROFILE`.
+
+Delete this folder, the models and HF folders, then `docker rmi playlist-miner`.
 Generated playlists are in `mined-playlists`.
