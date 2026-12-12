@@ -62,7 +62,7 @@ if ($useGpu) {
 # LB_TOKEN is passed by name only, so its value never appears on a command line.
 $env:LB_TOKEN = $cfg['LB_TOKEN']
 docker run --rm --init --name playlist-miner-run @extra `
-    -e "LB_USER=$($cfg['LB_USER'])" -e LB_TOKEN `
+    -e "LB_USER=$($cfg['LB_USER'])" -e LB_TOKEN -e "IGNORE_FILE=$($cfg['IGNORE_FILE'])" `
     -e "HOST_APP=$here" -e "HOST_OUT=$out" -e "HOST_MUSIC=$music" `
     -v "${music}:/music:ro" -v "${out}:/out" -v "$($cfg['MODELS']):/models:ro" -v "$($cfg['HF']):/hf" -v "${here}:/app" `
     playlist-miner @rest

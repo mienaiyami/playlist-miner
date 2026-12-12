@@ -1,4 +1,8 @@
-"""Syncthing .stignore patterns, so scan skips what Syncthing skips.
+"""Ignore file for scan: files and folders the library scan skips.
+
+The file is <library>/<IGNORE_FILE> (default `.minerignore`; set IGNORE_FILE in
+config.env to e.g. `.stignore` to reuse Syncthing's). Syntax follows Syncthing's
+`.stignore`, which is close to `.gitignore`.
 
 Supported: `//` comments, `/` anchoring to the folder root, `*` (within one
 path segment), `**` (across segments), `?`, `[...]`, `!` exceptions, the
@@ -43,8 +47,8 @@ class Ignore:
         self.rules = rules  # (regex, ignored?) in file order
 
     @classmethod
-    def load(cls, root: Path) -> "Ignore":
-        f = root / ".stignore"
+    def load(cls, root: Path, name: str = ".minerignore") -> "Ignore":
+        f = root / name
         rules = []
         if not f.exists():
             return cls(rules)
@@ -53,7 +57,7 @@ class Ignore:
             if not line or line.startswith("//"):
                 continue
             if line.startswith("#include"):
-                print(f"stignore: '{line}' is not followed")
+                print(f"{name}: '{line}' is not followed")
                 continue
             keep = line.startswith("!")
             line = line[1:] if keep else line

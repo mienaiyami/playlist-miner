@@ -11,7 +11,7 @@ How it works, in detail: [docs/how-it-works.md](docs/how-it-works.md).
 ## Technical TL;DR
 
 1. **scan**: mutagen reads tags (artist, title, MusicBrainz IDs, ISRC, RATING...)
-   into SQLite. Syncthing's `.stignore` is honoured. Moved, renamed, re-tagged
+   into SQLite, skipping paths listed in an ignore file (`.minerignore`). Moved, renamed, re-tagged
    or flac→mp3-converted files are recognised (file name, MBID, ISRC, artist +
    title, each with length within 2 s) and keep their analysis.
 2. **enrich**: ListenBrainz play counts for the configured user, and

@@ -22,11 +22,11 @@ hostpath() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else p
 # backslashes in Windows paths (G:\musics) are kept.
 cfg="$here/config.env"
 [ -f "$cfg" ] || { echo "Missing config.env: copy config.example.env and edit it." >&2; exit 1; }
-MUSIC="" MODELS="" HF="" GPU_TORCH="" LB_USER="" LB_TOKEN=""
+MUSIC="" MODELS="" HF="" GPU_TORCH="" LB_USER="" LB_TOKEN="" IGNORE_FILE=""
 while IFS='=' read -r k v; do
     case "$k" in ''|\#*) continue ;; esac
     v="${v%$'\r'}"; v="${v%\"}"; v="${v#\"}"
-    case "$k" in MUSIC|MODELS|HF|GPU_TORCH|LB_USER|LB_TOKEN) printf -v "$k" '%s' "$v" ;; esac
+    case "$k" in MUSIC|MODELS|HF|GPU_TORCH|LB_USER|LB_TOKEN|IGNORE_FILE) printf -v "$k" '%s' "$v" ;; esac
 done < "$cfg"
 
 out="$MUSIC/mined-playlists"
@@ -64,7 +64,7 @@ fi
 # LB_TOKEN is passed by name only, so its value never appears on a command line.
 export LB_TOKEN
 docker run --rm --init --name playlist-miner-run "${extra[@]}" \
-    -e "LB_USER=$LB_USER" -e LB_TOKEN \
+    -e "LB_USER=$LB_USER" -e LB_TOKEN -e "IGNORE_FILE=$IGNORE_FILE" \
     -e "HOST_APP=$app" -e "HOST_OUT=$out" -e "HOST_MUSIC=$MUSIC" \
     -v "$MUSIC:/music:ro" -v "$out:/out" -v "$MODELS:/models:ro" -v "$HF:/hf" -v "$app:/app" \
     playlist-miner "$@"

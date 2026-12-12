@@ -125,7 +125,8 @@ function update_style() {
 function on_paint(gr) {
 	gr.Clear(colours.back);
 	if (!files.length) {
-		gr.WriteText('No playlists in ' + FOLDER, font, colours.text, 8, 0, window.Width - 16, row_h, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP);
+		var msg = FOLDER ? 'No playlists in ' + FOLDER : 'Set the playlist folder: right-click > Properties > MINED.FOLDER';
+		gr.WriteText(msg, font, colours.text, 8, 0, window.Width - 16, row_h, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP);
 		return;
 	}
 	var active = plman.ActivePlaylist >= 0 ? plman.GetPlaylistName(plman.ActivePlaylist) : '';

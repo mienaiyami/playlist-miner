@@ -20,10 +20,13 @@ album, date, genre, MusicBrainz recording/artist IDs, ISRC and the user's
 RATING (FLAC `RATING`, MP3 `TXXX:rating`, 1-10; missing = not rated yet). A file is only
 re-read when its size or modification time changed, so routine runs are quick.
 
-Files excluded by Syncthing's `.stignore` in the library root are skipped, with
-Syncthing's pattern rules (`//` comments, `/` anchoring, `*`, `**`, `?`, `!`
-exceptions, `(?i)`; first match wins). Songs already in the database stay
-when a pattern starts to cover them; only new files are kept out.
+Paths listed in the ignore file in the library root are skipped: `.minerignore`
+by default, or any name set as `IGNORE_FILE` in `config.env` (e.g. `.stignore` to
+reuse Syncthing's). The syntax is Syncthing's, close to `.gitignore`: `//`
+comments, `/` anchoring, `*`, `**`, `?`, `[...]`, `!` exceptions, `(?i)`; a
+folder pattern covers its contents; the first matching line wins. Songs already
+in the database stay when a pattern starts to cover them; only new files are
+kept out.
 
 Songs are identified by path, but analysis results move with the song:
 

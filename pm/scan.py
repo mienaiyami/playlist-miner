@@ -9,10 +9,10 @@ from pathlib import Path
 import mutagen
 from mutagen.easyid3 import EasyID3
 
-from .common import AUDIO_EXT, LIBRARY, OUT, db, kv_get, kv_set, text_key
+from .common import AUDIO_EXT, IGNORE_FILE, LIBRARY, OUT, db, kv_get, kv_set, text_key
 
 TAGS_VERSION = 2  # 2: RATING
-from .stignore import Ignore
+from .ignore import Ignore
 
 # The user's own RATING (1-10): FLAC "RATING", MP3 "TXXX:rating".
 EasyID3.RegisterTXXXKey("rating", "rating")
@@ -67,9 +67,9 @@ def scan(rescan: bool = False) -> None:
     known = {r["path"]: (r["id"], r["sig"]) for r in con.execute("SELECT id, path, sig FROM tracks")}
     seen, read, new_ids, ignored_new = set(), 0, [], 0
     skip = {".stfolder", ".stversions", OUT.name, "mined-playlists"}
-    # Skip what Syncthing's .stignore skips. Songs already in the database stay
+    # Skip what the ignore file (IGNORE_FILE, default .minerignore) lists. Songs already in the database stay
     # (they are not treated as deleted); only new files are kept out.
-    ignore = Ignore.load(LIBRARY)
+    ignore = Ignore.load(LIBRARY, IGNORE_FILE)
     for dirpath, dirnames, filenames in os.walk(LIBRARY):
         dirnames[:] = [d for d in dirnames if d not in skip]
         for fn in filenames:
@@ -117,7 +117,7 @@ def scan(rescan: bool = False) -> None:
     total = con.execute("SELECT COUNT(*) FROM tracks").fetchone()[0]
     print(f"scan: {total} tracks ({read} read, {len(new_ids)} new, {reused} of them already analysed"
           f" as a moved/converted copy, {len(gone)} gone"
-          + (f", {ignored_new} skipped by .stignore" if ignored_new else "") + ")")
+          + (f", {ignored_new} skipped by {IGNORE_FILE}" if ignored_new else "") + ")")
     if moves or gone:
         # Playlists that build does not regenerate (crowd, radio, find) still hold old paths.
         from .build import relink
