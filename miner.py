@@ -42,7 +42,13 @@ def main():
     p = sub.add_parser("crowd", help="playlist from public Deezer/ListenBrainz playlists on a theme")
     p.add_argument("themes", nargs="+")
     p.add_argument("--playlists", type=int, default=25)
-    p.add_argument("--no-expand", action="store_true", help="don't add similar-sounding songs")
+    p.add_argument("--size", type=int, default=80, help="most songs in the playlist (fewer if evidence runs out)")
+    p.add_argument("--no-expand", action="store_true", help="only songs public playlists or tags vouch for")
+
+    p = sub.add_parser("recommend", help="refresh 'try these' suggestions (data/recommendations.md)")
+    p.add_argument("--seeds", type=int, default=150, help="how many of your rated songs to find neighbours for")
+    p.add_argument("--min-rating", type=int, default=6, help="lowest RATING used as a seed (1-10)")
+    p.add_argument("--min-plays", type=int, default=3, help="plays that make a song a seed (one-off listens don't)")
 
     sub.add_parser("stats", help="show what the database knows")
 
@@ -67,7 +73,11 @@ def main():
         build.find_cmd(a.queries, a.size)
     if a.cmd == "crowd":
         for t in a.themes:
-            crowd.crowd(t, a.playlists, expand=not a.no_expand)
+            crowd.crowd(t, a.playlists, a.size, expand=not a.no_expand)
+    if a.cmd == "recommend":
+        from pm import recommend
+
+        recommend.recommend(a.seeds, a.min_rating, a.min_plays)
     if a.cmd == "stats":
         build.stats()
 

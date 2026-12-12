@@ -18,7 +18,7 @@ if not "%GPU_TORCH%"=="" goto gpu
 
 :run
 rem The fixed container name stops two runs at once (they would deadlock on the database).
-docker run --rm --init --name playlist-miner-run %EXTRA% -e LB_USER=%LB_USER% -v "%MUSIC%:/music:ro" -v "%MUSIC%\mined-playlists:/out" -v "%MODELS%:/models:ro" -v "%HF%:/hf" -v "%~dp0.:/app" playlist-miner %ARGS%
+docker run --rm --init --name playlist-miner-run %EXTRA% -e LB_USER=%LB_USER% -e LB_TOKEN -v "%MUSIC%:/music:ro" -v "%MUSIC%\mined-playlists:/out" -v "%MODELS%:/models:ro" -v "%HF%:/hf" -v "%~dp0.:/app" playlist-miner %ARGS%
 exit /b %errorlevel%
 
 :gpu

@@ -11,3 +11,6 @@ rem models on an NVIDIA GPU by default; leave it empty for CPU only.
 set GPU_TORCH=C:\path\to\pm-gpu-torch
 rem LB_USER: your ListenBrainz user name (empty to skip play counts).
 set LB_USER=
+rem LB_TOKEN: optional ListenBrainz user token (listenbrainz.org/settings); lets 'try these'
+rem find MusicBrainz IDs by artist + title. Passed to Docker by name only.
+set LB_TOKEN=

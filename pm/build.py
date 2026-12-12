@@ -65,6 +65,7 @@ class Lib:
     C: np.ndarray | None = None  # CLAP audio embeddings (zeros where missing), for text search
     tags: list[dict] = field(default_factory=list)
     plays: np.ndarray | None = None
+    rating: np.ndarray | None = None  # user's RATING 1-10, NaN when not rated
     last: np.ndarray | None = None
 
     @property
@@ -118,6 +119,7 @@ def load(con=None) -> Lib:
         k = r["mbid"] or text_key(r["artist"], r["title"])
         if k in best:
             canon[r["id"]] = pos[best[k][1]["id"]]
+    lib.canon = canon  # every track id (incl. flac/mp3 twins) -> index of the copy used
     # Tags: the song's own MusicBrainz tags plus its artist's tags gathered across the library.
     own = [defaultdict(float) for _ in rows]
     by_artist = defaultdict(lambda: defaultdict(float))
@@ -139,6 +141,7 @@ def load(con=None) -> Lib:
             plays[i] += r["count"]
             last[i] = max(last[i], r["last_ts"])
     lib.plays, lib.last = plays, last
+    lib.rating = np.array([r["rating"] if r["rating"] is not None else np.nan for r in rows], dtype=np.float32)
     return lib
 
 
@@ -257,33 +260,93 @@ def _tempo_dist(a: float, b: float) -> float:
     return min(d / 0.25, 1.0)
 
 
-def flow_order(lib: Lib, idx: list[int], start: int | None = None) -> list[int]:
-    """Greedy nearest-neighbour chain over sound, tempo and key, avoiding back-to-back artists."""
+def _transition_costs(lib: Lib, idx: list[int], bonus: dict | None) -> np.ndarray:
+    """Cost of playing song b right after song a, for every pair (symmetric).
+
+    sound (1 - cosine of the embeddings) + tempo (half/double-time aware) +
+    key (Camelot wheel) + loudness jump, minus a bonus for pairs that are known
+    to go together (e.g. adjacent in public playlists).
+    """
+    X = lib.E[idx]
+    D = 1 - X @ X.T
+    bpm = np.nan_to_num(lib.f["bpm"][idx], nan=0.0)
+    a, b = bpm[:, None], bpm[None, :]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = np.minimum(np.minimum(np.abs(a - b), np.abs(2 * a - b)), np.abs(a - 2 * b)) / np.maximum(a, b)
+    t = np.where((a > 0) & (b > 0), np.minimum(t / 0.25, 1.0), 0.5)
+    cam = [_camelot(lib.keys[i]) for i in idx]
+    num = np.array([c[0] if c else -1 for c in cam])
+    major = np.array([c[1] == "major" if c else False for c in cam])
+    known = num > 0
+    steps = np.abs(num[:, None] - num[None, :]) % 12
+    steps = np.minimum(steps, 12 - steps)
+    k = np.where(major[:, None] == major[None, :], np.minimum(steps, 3) / 3,
+                 np.where(steps == 0, 0.15, np.minimum(1.0, 0.4 + steps / 3)))
+    k = np.where(known[:, None] & known[None, :], k, 0.5)
+    loud = np.nan_to_num(lib.f["loudness"][idx], nan=float(np.nanmean(lib.f["loudness"])))
+    lj = np.minimum(np.abs(loud[:, None] - loud[None, :]) / 6.0, 1.0)
+    D = D + 0.12 * t + 0.06 * k + 0.05 * lj
+    if bonus:
+        pos = {g: n for n, g in enumerate(idx)}
+        for (g1, g2), c in bonus.items():
+            if g1 in pos and g2 in pos:
+                D[pos[g1], pos[g2]] -= 0.06 * min(c, 3)
+                D[pos[g2], pos[g1]] -= 0.06 * min(c, 3)
+    return np.maximum(D, 0.0)
+
+
+def _two_opt(C: np.ndarray, order: list[int], fixed_start: bool, budget: float = 3.0) -> list[int]:
+    """Reverse stretches of the chain while that lowers the total transition cost."""
+    o = np.array(order)
+    n = len(o)
+    deadline = time.time() + budget
+    improved = True
+    while improved and time.time() < deadline:
+        improved = False
+        for i in range(0 if not fixed_start else 1, n - 2):
+            # Reversing o[i..k] swaps edges (o[i-1], o[i]) and (o[k], o[k+1]).
+            ks = np.arange(i + 1, n)
+            left = o[i - 1] if i > 0 else None
+            before = (C[left, o[i]] if left is not None else 0.0) + np.where(ks + 1 < n, C[o[ks], o[np.minimum(ks + 1, n - 1)]], 0.0)
+            after = (C[left, o[ks]] if left is not None else 0.0) + np.where(ks + 1 < n, C[o[i], o[np.minimum(ks + 1, n - 1)]], 0.0)
+            gain = before - after
+            j = int(np.argmax(gain))
+            if gain[j] > 1e-9:
+                k = ks[j]
+                o[i : k + 1] = o[i : k + 1][::-1]
+                improved = True
+            if time.time() > deadline:
+                break
+    return o.tolist()
+
+
+def flow_order(lib: Lib, idx: list[int], start: int | None = None, bonus: dict | None = None) -> list[int]:
+    """Order songs so each flows into the next.
+
+    Cost = transition cost + 0.35 when both songs are by the same artist. A
+    greedy nearest-neighbour chain is built on it, then 2-opt reverses stretches
+    while the total of cost^1.5 drops (one big jump weighs more than several
+    small ones). Measured against greedy alone on 7 playlists: lower mean,
+    95th-percentile and worst transition in all, and no same-artist neighbours.
+    """
     idx = list(dict.fromkeys(int(i) for i in idx))
     if len(idx) <= 2:
         return idx
-    X = lib.E[idx]
-    sim = X @ X.T
+    artists = [lib.akey(i) for i in idx]
+    same = np.array([[a == b for b in artists] for a in artists], dtype=float)
+    C = _transition_costs(lib, idx, bonus) + 0.35 * same
     n = len(idx)
-    bpm = lib.f["bpm"][idx]
-    cam = [_camelot(lib.keys[i]) for i in idx]
-    D = 1 - sim
-    for a in range(n):
-        for b in range(a + 1, n):
-            extra = 0.12 * _tempo_dist(bpm[a], bpm[b]) + 0.06 * _key_dist(lib.keys[idx[a]], lib.keys[idx[b]])
-            D[a, b] += extra
-            D[b, a] += extra
+    sim = lib.E[idx] @ lib.E[idx].T
     cur = idx.index(start) if start in idx else int(sim.sum(1).argmax())  # most typical song first
     order, left = [cur], np.ones(n, bool)
     left[cur] = False
-    artists = [lib.akey(i) for i in idx]
     while left.any():
         cand = np.where(left)[0]
-        cand = cand[np.argsort(D[cur, cand])]
-        nxt = next((j for j in cand[:6] if artists[j] != artists[cur]), cand[0])
-        order.append(int(nxt))
+        nxt = int(cand[np.argmin(C[cur, cand])])
+        order.append(nxt)
         left[nxt] = False
         cur = nxt
+    order = _two_opt(C ** 1.5, order, fixed_start=start in idx)
     return [idx[j] for j in order]
 
 
@@ -315,6 +378,7 @@ class Playlist:
     idx: list[int]
     note: str = ""
     start: int | None = None
+    bonus: dict | None = None  # {(song, song): count} pairs that go well together
 
 
 def gen_sound(lib: Lib) -> list[Playlist]:
@@ -520,7 +584,7 @@ def _rel(path: str) -> str:
 
 
 def write_playlist(lib: Lib, pl: Playlist, auto: bool = False) -> str:
-    idx = flow_order(lib, pl.idx, pl.start)
+    idx = flow_order(lib, pl.idx, pl.start, pl.bonus)
     fname = (AUTO_PREFIX if auto else "") + safe_name(pl.name) + ".m3u8"
     # Plain list of paths: foobar2000 and Poweramp read titles from the files themselves.
     lines = [_rel(lib.paths[i]) for i in idx]

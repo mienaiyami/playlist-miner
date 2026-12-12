@@ -16,7 +16,8 @@ audio ─────────deep──▶ └──────────
 ## 1. scan: tags into the database
 
 Walks the library and reads each audio file's tags with mutagen: artist, title,
-album, date, genre, MusicBrainz recording/artist IDs and ISRC. A file is only
+album, date, genre, MusicBrainz recording/artist IDs, ISRC and the user's
+RATING (FLAC `RATING`, MP3 `TXXX:rating`, 1-10; missing = not rated yet). A file is only
 re-read when its size or modification time changed, so routine runs are quick.
 
 Files excluded by Syncthing's `.stignore` in the library root are skipped, with
@@ -150,15 +151,26 @@ Most generators cap songs per artist so one artist cannot fill a playlist.
 
 ### Ordering for flow
 
-Every playlist is ordered as a chain. It starts with the most typical song (or
-the seed, for radio), then repeatedly picks the nearest remaining song, where
-distance is
+Every playlist is ordered by transition cost between consecutive songs:
 
-    (1 − embedding similarity) + 0.12 × tempo difference + 0.06 × key distance
+    (1 − embedding similarity) + 0.12 × tempo + 0.06 × key + 0.05 × loudness − pair bonus
 
-Tempo difference allows half and double time. Key distance uses the Camelot
-wheel, so harmonically compatible keys are close. Among the 6 nearest songs, one
-by a different artist is preferred.
+Tempo difference allows half and double time; key distance uses the Camelot
+wheel; loudness counts jumps up to 6 dB; the pair bonus (crowd) rewards songs
+that sit next to each other in public playlists.
+
+Two songs by the same artist next to each other add 0.35.
+
+1. Greedy chain from the most typical song (or the seed, for radio): each next
+   song is the cheapest remaining one.
+2. 2-opt: stretches of the chain are reversed while that lowers the total of
+   cost^1.5, so one big jump counts more than several small ones (removes the
+   rough leftovers greedy chains end with). Time-boxed to 3 s per playlist.
+
+Measured on 7 playlists against greedy alone: lower mean, 95th-percentile and
+worst transition in every one (worst e.g. 0.84 → 0.61), and no same-artist
+neighbours. (An earlier version split same-artist neighbours by swapping after
+2-opt; the swaps undid the smoothing.)
 
 ### Files
 
@@ -183,23 +195,76 @@ cannot hear, like a song's year or language, work poorly.
 
 ## crowd: playlists from other people
 
-1. Search Deezer (`/search/playlist`) and ListenBrainz (`/1/playlist/search`)
-   for public playlists on the theme. ListenBrainz search is fuzzy, so only
-   titles containing every word of the theme are kept.
-2. Match their tracks to the library: MusicBrainz ID, then ISRC, then
-   normalised artist + title (feat./remaster/version suffixes ignored).
-3. Each playlist votes once for each song in it, with a bonus of up to 0.25
-   for songs near its top. Once 25+ songs have 2 or more votes, songs with a
-   single vote are dropped.
-4. Expand: songs whose embedding is as close to the vote-weighted centre as a
-   typical pick, and whose CLAP match to the theme text is above average
-   (z ≥ 0.5), are added (up to half as many), so songs no public playlist
-   lists can join.
-5. A report lists the public playlists that overlap most with the library and
-   songs that kept appearing but are not in it.
+`crowd "anime"` combines public playlists with the library's own evidence.
+Progress is printed at each step.
+
+1. **Fetch** up to 25 public playlists each from Deezer (`/search/playlist`,
+   up to 400 tracks each) and ListenBrainz (`/1/playlist/search`). Titles are
+   not trusted either way: search results with odd names are kept and judged
+   by content (step 3).
+2. **Match** their tracks to the library: MusicBrainz ID, then ISRC, then
+   normalised artist + title (feat./remaster/version suffixes ignored). Every
+   copy of a song (flac/mp3 twins, two artist spellings) maps to one song.
+3. **Weigh each public playlist by its content**:
+   `0.2 + 0.5 × consensus + 0.3 × relevance`, clipped to 0.1-1, where
+   consensus = share of its tracks that also appear in another of the
+   playlists (saturating at 30 %), and relevance = how well its matched songs
+   fit the theme (mean CLAP fit and share carrying a theme tag; 0.5 when fewer
+   than 3 matched). Off-topic playlists that only share a search keyword end up
+   around 0.35; well-agreed ones near 0.9.
+4. **Score every song in the library** on several signals:
+
+       1.6 × votes + 1.0 × tags + 0.8 × fit + rating
+
+   - votes: `1 − exp(−v / 1.5)`, where v sums the weights of the playlists the
+     song is in, with a bonus of up to 0.25 near a playlist's top;
+   - tags: 1 when a MusicBrainz tag (song, release or artist) names the theme,
+     0.6 when one of the song's top-5 MAEST styles does (e.g. "City Pop");
+   - fit: the song's CLAP match to the theme text, as a z-score over the
+     library, clipped to 0-3 and scaled to 0-1;
+   - rating: the RATING tag (1-10) as `(rating − 6) / 4 × 0.25` (+0.25 at 10,
+     −0.125 at 4). Unrated songs get 0: missing means not rated yet.
+5. **Select**: songs vouched for by votes or tags; songs that are sound
+   outliers (more than 2 standard deviations below the selection's mean
+   similarity to its centre) are dropped. With expansion (default), songs no
+   playlist or tag names can join when CLAP fit ≥ 2 and they sound at least as
+   close to the centre as a typical pick. Then best score first, at most 4 per
+   artist, up to `--size` (default 80), and only scores ≥ 0.75, so a thin theme
+   gives a shorter playlist rather than filler.
+6. **Order** for flow (below), with a bonus for pairs that sit next to each
+   other in public playlists.
+7. **Report** (`data/reports/crowd - <theme>.txt`): each song with its score
+   and reasons, every public playlist with its weight, and songs the playlists
+   share that are not in the library. Those also go to the "try these" list.
 
 HTTP responses are cached for 7 days (`data/http`), so repeating a theme within
 a week gives the same result.
+
+## recommend: "try these"
+
+`data/recommendations.json` keeps one entry per song you don't own, merged
+across runs (by ISRC, MBID or artist + title), with artist, title, MBID, ISRC,
+links and the evidence for it. `data/recommendations.md` is the readable top
+300 (at most 2 per artist) with MusicBrainz, ListenBrainz, YouTube and Deezer
+links. Songs that appear in the library are dropped automatically.
+
+Sources (only signals of liking: owning a song, or playing it once, is not
+taken as liking it):
+- **crowd**: songs shared by the public playlists of a theme you ran (weight =
+  sum of those playlists' weights; only songs in 2+ playlists).
+- **similar** (`recommend`): ListenBrainz "similar recordings", songs played in
+  the same listening sessions, for up to 150 seed songs you like: rated 6+
+  (`--min-rating`) or played 3+ times (`--min-plays`), at most 2 per artist,
+  best-liked first. Each seed's evidence is weighted by how much you like it:
+  rating 6 → 0.2 … 10 → 1.0, or plays 3 → ~0.4, 8 → 0.75, 16+ → 1.0 (the
+  stronger of the two).
+
+Score: `Σ source weight × log(1 + evidence)` (similar 1.2, crowd 1.0), minus a
+small penalty past ~10k ListenBrainz listeners so evergreen hits played
+alongside everything don't crowd out closer matches.
+MBIDs are filled by ListenBrainz's bulk name lookup (needs `LB_TOKEN` in
+config.cmd) or MusicBrainz's ISRC lookup; listener counts come from
+ListenBrainz popularity (top 40-80 entries per run).
 
 ## Storage
 

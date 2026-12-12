@@ -34,8 +34,11 @@ How it works, in detail: [docs/how-it-works.md](docs/how-it-works.md).
    give Mood/Tempo; CLAP text prompts from `vibes.txt` give Vibe; plays give
    You/Radio. Every playlist is ordered as a chain of nearest neighbours by
    sound, tempo (half/double aware) and Camelot key, keeping artists apart.
-6. **find / radio / crowd**: CLAP text search, nearest songs to a seed, and
-   votes from public Deezer/ListenBrainz playlists matched to the library.
+6. **find / radio / crowd / recommend**: CLAP text search; nearest songs to a
+   seed; theme playlists scored on public-playlist votes (each playlist
+   weighted by how on-theme its content is), MusicBrainz tags, MAEST styles,
+   CLAP fit and RATING; and "try these" suggestions for songs you don't own
+   (public playlists, ListenBrainz co-listening and recommendations).
 
 Everything runs in Docker with the library mounted read-only; large files
 (models, GPU PyTorch) live in host folders, never in Docker's own disk.
@@ -62,7 +65,8 @@ Everything runs in Docker with the library mounted read-only; large files
     mine.cmd update                       scan + enrich + analyze + deep + build: the usual command
     mine.cmd find "sad piano for late night" "warm bossa nova"   songs matching descriptions (offline)
     mine.cmd radio "song title"           songs that sound like one song
-    mine.cmd crowd "rainy day" "city pop" playlists from public playlists on a theme
+    mine.cmd crowd "rainy day" "city pop" theme playlists from public playlists + your tags/sound (--size N)
+    mine.cmd recommend                    refresh the "try these" list (data/recommendations.md)
     mine.cmd stats                        what the database knows
 
 With `GPU_TORCH` set in `config.cmd`, the models run on the NVIDIA GPU. The

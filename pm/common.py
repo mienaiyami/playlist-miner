@@ -25,6 +25,9 @@ OUT = Path(os.environ.get("OUT", LIBRARY / "mined-playlists"))
 PL_BASE = Path(os.environ.get("PL_BASE", LIBRARY / "mined-playlists"))
 MODELS = Path(os.environ.get("MODELS", APP / "models"))
 LB_USER = os.environ.get("LB_USER", "")
+# Optional ListenBrainz user token (config.cmd, passed as an environment variable;
+# never stored in the repo). Needed for metadata lookups by name.
+LB_TOKEN = os.environ.get("LB_TOKEN", "")
 SLASH = os.environ.get("PL_SLASH", "\\")
 AUDIO_EXT = {".flac", ".mp3", ".m4a", ".ogg", ".opus", ".wv", ".ape"}
 # When one song exists in several formats, the lowest rank is used in playlists.
@@ -122,8 +125,9 @@ def kv_set(con, key, value):
 _last_call: dict[str, float] = {}
 
 
-def http_json(url: str, body: dict | None = None, min_gap: float = 0.2, ttl: int = HTTP_TTL):
-    """GET (or POST JSON) with a disk cache and a per-host delay; None on failure."""
+def http_json(url: str, body: dict | None = None, min_gap: float = 0.2, ttl: int = HTTP_TTL, quiet: bool = False):
+    """GET (or POST JSON) with a disk cache and a per-host delay; None on failure.
+    quiet: don't print failures (for optional lookups)."""
     cache_dir = DATA / "http"
     cache_dir.mkdir(parents=True, exist_ok=True)
     raw_key = url + (json.dumps(body, sort_keys=True) if body else "")
@@ -137,11 +141,10 @@ def http_json(url: str, body: dict | None = None, min_gap: float = 0.2, ttl: int
         if wait > 0:
             time.sleep(wait)
         try:
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(body).encode() if body else None,
-                headers={"User-Agent": USER_AGENT, "Content-Type": "application/json"},
-            )
+            headers = {"User-Agent": USER_AGENT, "Content-Type": "application/json"}
+            if LB_TOKEN and host == "api.listenbrainz.org":
+                headers["Authorization"] = f"Token {LB_TOKEN}"
+            req = urllib.request.Request(url, data=json.dumps(body).encode() if body else None, headers=headers)
             with urllib.request.urlopen(req, timeout=60) as r:
                 _last_call[host] = time.time()
                 if r.status == 204:
@@ -152,11 +155,13 @@ def http_json(url: str, body: dict | None = None, min_gap: float = 0.2, ttl: int
             if e.code in (429, 502, 503) and attempt < 3:
                 time.sleep(5 * (attempt + 1))
                 continue
-            print(f"  ! HTTP {e.code} {url}", file=sys.stderr)
+            if not quiet:
+                print(f"  ! HTTP {e.code} {url}", file=sys.stderr)
             return None
         except Exception as e:
             if attempt == 3:
-                print(f"  ! {e} {url}", file=sys.stderr)
+                if not quiet:
+                    print(f"  ! {e} {url}", file=sys.stderr)
                 return None
             time.sleep(3)
             continue
