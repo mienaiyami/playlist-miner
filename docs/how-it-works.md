@@ -35,10 +35,11 @@ ID or artist + title, and also when only the title matches but the length
 agrees within 3 s and the audio embeddings are very similar (≥ 0.93), which
 catches an artist written two ways (romaji and Japanese) or a "feat." variant.
 
-When a move or conversion is detected, `scan` also rewrites the paths in every
-playlist file this tool wrote (crowd, radio and find ones are not regenerated
-by `build`), and drops entries whose file was deleted. Playlists it did not
-write are never touched.
+When a move or conversion is detected, `scan` rewrites the moved paths in
+every `.m3u8` in the output folder, including playlists you kept (see Files
+below), so they keep playing. Playlists the tool still owns also lose entries
+whose file was deleted; kept ones are otherwise left exactly as they are.
+Playlists outside the output folder are never touched.
 
 ## 2. enrich: data from ListenBrainz
 
@@ -103,7 +104,7 @@ come from MAEST once every song has been through `deep`, otherwise from EffNet.
 
 | Prefix | Method |
 |---|---|
-| **Sound** | k-means on the embeddings (reduced to 48 dimensions with PCA), about one cluster per 110 songs; clusters under 8 songs join their nearest neighbour. Every song is in exactly one, so the whole library is covered. Named after the cluster's top two styles, plus a mood when the cluster stands out for it. |
+| **Sound** | k-means on the embeddings, about one cluster per 110 songs; clusters under 8 songs join their nearest neighbour. Every song is in exactly one, so the whole library is covered. Named after the cluster's top two styles, plus a mood when the cluster stands out for it. Clusters are stable: each build starts from the previous build's centroids (stored in the database), new songs join the nearest group, a group keeps its name while its centre stays close (cosine ≥ 0.9), and new groups appear only as the library grows. |
 | **Style** | songs whose top-3 Discogs styles include the style with score ≥ 0.15, plus songs whose MusicBrainz tags name the style. Styles sharing a name under different parents are merged. K-pop is over-predicted by the model, so it needs tag support. Kept when ≥ 15 songs; the 35 largest. |
 | **Mood** | songs above both 0.6 and the library's 88th percentile for that mood |
 | **Vibe** | one per line of `vibes.txt` (`Name | description`): songs whose CLAP match to the description is at least 1.8 standard deviations above the library average, up to 80, at most 4 per artist. Before `deep` has run, MTG-Jamendo theme labels are used instead. |
@@ -128,10 +129,16 @@ by a different artist is preferred.
 
 ### Files
 
+Playlists `build` refills each run are named with a `~ ` prefix
+(`~ Sound - Synthwave.m3u8`). To keep one as it is, rename it without the
+prefix or copy it to another name: `build` only replaces and deletes prefixed
+files it wrote itself (listed in `data/generated.json`). Crowd, find and radio
+playlists have no prefix; they are written once and never refilled.
+
 Playlists are UTF-8 `.m3u8` files listing only paths (no `#EXTINF`; players read titles from the files), relative to the output folder (e.g.
 `..\Artist\Song.flac`), so they work wherever the library is synced. `build`
 remembers what it wrote (`data/generated.json`) and deletes only its own
-outdated files. `radio` and `crowd` playlists are kept until you delete them.
+outdated files.
 
 ## find: playlists from a description
 

@@ -26,9 +26,11 @@ from pathlib import Path
 
 import numpy as np
 
-from .common import DATA, FORMAT_RANK, LIBRARY, OUT, PL_BASE, REPORTS, SLASH, artist_key, db, kv_get, norm, safe_name, text_key
+from .common import DATA, FORMAT_RANK, LIBRARY, OUT, PL_BASE, REPORTS, SLASH, artist_key, db, kv_get, kv_set, norm, safe_name, text_key
 
 MANIFEST = DATA / "generated.json"
+# Marks playlists that `build` refills every run. Remove it from a file name to keep that playlist as it is.
+AUTO_PREFIX = "~ "
 MOODS = {  # feature column -> playlist name
     "happy": "Happy", "sad": "Sad", "relaxed": "Relaxed", "aggressive": "Aggressive",
     "party": "Party", "acoustic": "Acoustic", "instrumental": "Instrumental", "danceable": "Danceable",
@@ -206,6 +208,26 @@ def kmeans(X: np.ndarray, k: int, iters: int = 60, seed: int = 7) -> np.ndarray:
     return best
 
 
+def kmeans_from(X: np.ndarray, init: np.ndarray, k: int, iters: int = 30, seed: int = 7) -> tuple[np.ndarray, np.ndarray]:
+    """k-means started from earlier centroids (plus k-means++ picks if k grew),
+    so clusters keep their identity between builds. Returns labels, centroids."""
+    rng = np.random.default_rng(seed)
+    C = [c for c in init]
+    d2 = np.min([((X - c) ** 2).sum(1) for c in C], axis=0)
+    while len(C) < k:
+        C.append(X[rng.choice(len(X), p=d2 / d2.sum())])
+        d2 = np.minimum(d2, ((X - C[-1]) ** 2).sum(1))
+    C = np.array(C)
+    sq = (X ** 2).sum(1)
+    for _ in range(iters):
+        lab = (sq[:, None] - 2 * X @ C.T + (C ** 2).sum(1)[None]).argmin(1)
+        newC = np.array([X[lab == j].mean(0) if (lab == j).any() else C[j] for j in range(len(C))])
+        if np.allclose(newC, C):
+            break
+        C = newC
+    return lab, C
+
+
 _MAJOR = ["B", "F#", "C#", "G#", "D#", "A#", "F", "C", "G", "D", "A", "E"]  # Camelot 1B..12B
 _MINOR = ["G#", "D#", "A#", "F", "C", "G", "D", "A", "E", "B", "F#", "C#"]  # Camelot 1A..12A
 _ENHARMONIC = {"Db": "C#", "Eb": "D#", "Gb": "F#", "Ab": "G#", "Bb": "A#"}
@@ -296,9 +318,20 @@ class Playlist:
 
 
 def gen_sound(lib: Lib) -> list[Playlist]:
-    """Cluster every song by sound, so the whole library is covered."""
-    k = max(6, round(lib.n / 110))
-    lab = kmeans(pca(lib.E, 48), k)
+    """Cluster every song by sound, so the whole library is covered.
+
+    Starts from the previous build's clusters (kept in the database) so groups
+    and their names stay stable; new songs join the nearest group, and a new
+    group appears only as the library grows (about one per 110 songs).
+    """
+    prev = kv_get(db(), "sound_clusters", None)
+    prev_items = prev["items"] if prev and prev.get("dim") == lib.E.shape[1] else []
+    k = max(6, round(lib.n / 110), len(prev_items))
+    if prev_items:
+        init = np.array([it["c"] for it in prev_items], dtype=np.float32)
+        lab, _ = kmeans_from(lib.E, init, k)
+    else:
+        lab = kmeans(pca(lib.E, 48), k)
     # Fold tiny clusters into the nearest bigger one.
     C = np.array([lib.E[lab == j].mean(0) if (lab == j).any() else np.zeros(lib.E.shape[1]) for j in range(k)])
     sizes = np.bincount(lab, minlength=k)
@@ -308,19 +341,28 @@ def gen_sound(lib: Lib) -> list[Playlist]:
         lab[lab == j] = int(sims.argmax())
     mood_cols = ["sad", "happy", "relaxed", "aggressive", "party", "instrumental", "acoustic"]
     mood_z = {c: zscore(lib.f[c]) for c in mood_cols}
-    out, names = [], Counter()
+    out, names, state = [], Counter(), []
     for j in np.unique(lab):
         idx = [int(i) for i in np.where(lab == j)[0]]
-        g = lib.G[idx].mean(0)
-        top = [leaf(lib.styles[s]) for s in g.argsort()[::-1][:6]]
-        top = list(dict.fromkeys(t for t in top if t not in NEEDS_TAG))[:2]
-        mood = max(mood_cols, key=lambda c: mood_z[c][idx].mean())
-        tag = f" ({mood})" if mood_z[mood][idx].mean() > 0.6 else ""
-        name = f"Sound - {' + '.join(top)}{tag}"
+        centre = lib.E[idx].mean(0)
+        old = prev_items[j] if j < len(prev_items) else None
+        old_c = np.array(old["c"], dtype=np.float32) if old else None
+        # Keep last build's name while the group is still about the same music.
+        if old and float(centre @ old_c / (np.linalg.norm(centre) * np.linalg.norm(old_c) + 1e-9)) >= 0.9 and not names[old["name"]]:
+            name = old["name"]
+        else:
+            g = lib.G[idx].mean(0)
+            top = [leaf(lib.styles[s]) for s in g.argsort()[::-1][:6]]
+            top = list(dict.fromkeys(t for t in top if t not in NEEDS_TAG))[:2]
+            mood = max(mood_cols, key=lambda c: mood_z[c][idx].mean())
+            tag = f" ({mood})" if mood_z[mood][idx].mean() > 0.6 else ""
+            name = f"Sound - {' + '.join(top)}{tag}"
+            if names[name]:
+                name += f" - {top_artists(lib, idx, 1)[0] if top_artists(lib, idx, 1) else len(names)}"
         names[name] += 1
-        if names[name] > 1:
-            name += f" - {top_artists(lib, idx, 1)[0] if top_artists(lib, idx, 1) else names[name]}"
+        state.append({"name": name, "c": [round(float(x), 4) for x in centre]})
         out.append(Playlist(name, idx, note=", ".join(top_artists(lib, idx, 3))))
+    lib.sound_state = {"dim": int(lib.E.shape[1]), "items": state}
     return out
 
 
@@ -477,9 +519,9 @@ def _rel(path: str) -> str:
     return rel.replace(os.sep, SLASH)
 
 
-def write_playlist(lib: Lib, pl: Playlist) -> str:
+def write_playlist(lib: Lib, pl: Playlist, auto: bool = False) -> str:
     idx = flow_order(lib, pl.idx, pl.start)
-    fname = safe_name(pl.name) + ".m3u8"
+    fname = (AUTO_PREFIX if auto else "") + safe_name(pl.name) + ".m3u8"
     # Plain list of paths: foobar2000 and Poweramp read titles from the files themselves.
     lines = [_rel(lib.paths[i]) for i in idx]
     OUT.mkdir(parents=True, exist_ok=True)
@@ -503,32 +545,38 @@ def record(group: str, files: list[str], replace: bool) -> None:
 
 
 def relink(moves: dict[str, str]) -> None:
-    """Point this tool's playlist files at moved files, and drop entries whose file is gone.
+    """Follow moved/converted files in the playlists of the output folder.
 
-    Only files listed in the manifest (written by this tool) are touched.
-    `moves` maps old to new library-relative paths ('/'-separated).
+    Every .m3u8 in the output folder gets moved paths rewritten, including
+    playlists you kept (prefix removed) or made from copies; their songs are
+    never changed otherwise. Playlists this tool still owns (in the manifest)
+    also lose entries whose file was deleted. Nothing outside the output
+    folder is touched. `moves` maps old to new library paths ('/'-separated).
     """
     m = json.loads(MANIFEST.read_text("utf-8")) if MANIFEST.exists() else {}
+    owned = {f for files in m.values() for f in files}
     fixed = dropped = 0
-    for fname in sorted({f for files in m.values() for f in files}):
-        p = OUT / fname
-        if not p.exists():
-            continue
+    for p in sorted(OUT.glob("*.m3u8")):
+        fname = p.name
         lines, changed = [], False
         for line in p.read_text("utf-8").splitlines():
             if not line or line.startswith("#"):
                 lines.append(line)
                 continue
-            lib_rel = Path(os.path.normpath(PL_BASE / line.replace("\\", "/"))).relative_to(LIBRARY).as_posix()
+            try:
+                lib_rel = Path(os.path.normpath(PL_BASE / line.replace("\\", "/"))).relative_to(LIBRARY).as_posix()
+            except ValueError:  # a path outside the library (hand-made playlist): leave it
+                lines.append(line)
+                continue
             if lib_rel in moves:
                 lines.append(_rel(moves[lib_rel]))
                 fixed += 1
                 changed = True
-            elif (LIBRARY / lib_rel).exists():
-                lines.append(line)
-            else:
+            elif fname in owned and not (LIBRARY / lib_rel).exists():
                 dropped += 1
                 changed = True
+            else:
+                lines.append(line)
         if changed:
             p.write_text("\n".join(lines) + "\n", encoding="utf-8")
     if fixed or dropped:
@@ -547,9 +595,13 @@ def build(dry_run: bool = False) -> None:
         covered |= set(pl.idx)
         report.append(f"{len(pl.idx):4}  {pl.name}" + (f"   [{pl.note}]" if pl.note else ""))
         if not dry_run:
-            files.append(write_playlist(lib, pl))
+            files.append(write_playlist(lib, pl, auto=True))
     if not dry_run:
         record("build", files, replace=True)
+        if getattr(lib, "sound_state", None):
+            con = db()
+            kv_set(con, "sound_clusters", lib.sound_state)
+            con.commit()
         REPORTS.mkdir(parents=True, exist_ok=True)
         (REPORTS / "build.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
     print("\n".join(report))

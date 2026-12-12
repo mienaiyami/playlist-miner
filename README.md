@@ -58,8 +58,13 @@ they keep working on a synced phone. Names start with a family:
 | Crowd | from `crowd` |
 
 Playlist sizes follow the music; songs are ordered so each one flows into the
-next (similar sound, tempo and key). `build` replaces only the files it made;
-`radio` and `crowd` files stay until you delete them. Reports go to
+next (similar sound, tempo and key).
+
+**Auto playlists start with `~ `** and are refilled on every `update`/`build`.
+To keep one, remove the `~ ` from its name (or copy it under another name):
+it is never refilled again, though moved or converted songs in it are still
+followed. Crowd, Find and `radio` playlists have no prefix and are never
+refilled. Sound groups stay stable between runs, so their names rarely change. Reports go to
 `data/reports/`.
 
 ## Removing it
