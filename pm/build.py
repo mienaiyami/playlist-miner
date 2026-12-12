@@ -401,9 +401,8 @@ def _rel(path: str) -> str:
 def write_playlist(lib: Lib, pl: Playlist) -> str:
     idx = flow_order(lib, pl.idx, pl.start)
     fname = safe_name(pl.name) + ".m3u8"
-    lines = ["#EXTM3U", f"#PLAYLIST:{pl.name}"]
-    for i in idx:
-        lines += [f"#EXTINF:-1,{lib.artist[i]} - {lib.title[i]}", _rel(lib.paths[i])]
+    # Plain list of paths: foobar2000 and Poweramp read titles from the files themselves.
+    lines = [_rel(lib.paths[i]) for i in idx]
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / fname).write_text("\n".join(lines) + "\n", encoding="utf-8")
     return fname

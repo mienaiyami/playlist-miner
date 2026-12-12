@@ -94,7 +94,7 @@ by a different artist is preferred.
 
 ### Files
 
-Playlists are UTF-8 `.m3u8` with paths relative to the output folder (e.g.
+Playlists are UTF-8 `.m3u8` files listing only paths (no `#EXTINF`; players read titles from the files), relative to the output folder (e.g.
 `..\Artist\Song.flac`), so they work wherever the library is synced. `build`
 remembers what it wrote (`data/generated.json`) and deletes only its own
 outdated files. `radio` and `crowd` playlists are kept until you delete them.
