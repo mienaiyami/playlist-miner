@@ -93,10 +93,12 @@ class Maest:
 def _init(threads: int):
     global _W
     import essentia
+
+    # Quiet before essentia.standard loads, or it prints an INFO line per process.
+    essentia.log.infoActive = False
+    essentia.log.warningActive = False
     import essentia.standard as es
     import torch
-
-    essentia.log.warningActive = False
     torch.set_num_threads(threads)
     _W = (es, Clap(), Maest())
 

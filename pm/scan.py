@@ -100,17 +100,24 @@ def scan(rescan: bool = False) -> None:
         relink(moves)
 
 
-def _identity(r) -> str:
-    return r["mbid"] or text_key(r["artist"], r["title"])
+def _identities(r) -> list[tuple[str, str]]:
+    """Every key a song can be recognised by. A file that was moved *and*
+    re-tagged (new size, maybe a new MusicBrainz ID) still matches on the rest."""
+    keys = [("name", r["path"].rsplit("/", 1)[-1]), ("text", text_key(r["artist"], r["title"]))]
+    if r["mbid"]:
+        keys.append(("mbid", r["mbid"]))
+    if r["isrc"]:
+        keys.append(("isrc", r["isrc"]))
+    return keys
 
 
 def reuse_analysis(con, new_ids: list[int], seen: set[str]) -> tuple[int, dict[str, str]]:
     """Give new files the analysis of a song already analysed, so moves and
     flac->mp3 conversions are not analysed again.
 
-    A match is either the same file name and size (a move), or the same
-    MusicBrainz recording (or artist + title) with a length within 2 seconds
-    (a conversion or another copy). Runs before vanished files are removed,
+    A match is the same file name and size (a plain move), or any shared
+    identity (file name, MusicBrainz recording, ISRC, artist + title) with a
+    length within 2 seconds (a move plus re-tag, a conversion, another copy). Runs before vanished files are removed,
     so a moved file's old entry is still there to copy from.
 
     Returns the number of reused analyses and {old path: new path} for songs
@@ -121,7 +128,8 @@ def reuse_analysis(con, new_ids: list[int], seen: set[str]) -> tuple[int, dict[s
     by_file, by_ident = {}, {}
     for r in con.execute("SELECT t.* FROM tracks t JOIN features f ON f.track_id = t.id WHERE f.ok = 1"):
         by_file.setdefault((r["path"].rsplit("/", 1)[-1], r["sig"].split(":")[0]), r["id"])
-        by_ident.setdefault(_identity(r), []).append((r["id"], r["duration"] or 0))
+        for key in _identities(r):
+            by_ident.setdefault(key, []).append((r["id"], r["duration"] or 0))
     # Every analysis column (both passes), whatever the schema holds now.
     cols = ", ".join(r[1] for r in con.execute("PRAGMA table_info(features)") if r[1] != "track_id")
     reused, moves = 0, {}
@@ -130,7 +138,8 @@ def reuse_analysis(con, new_ids: list[int], seen: set[str]) -> tuple[int, dict[s
         r = con.execute("SELECT * FROM tracks WHERE id = ?", (tid,)).fetchone()
         src = by_file.get((r["path"].rsplit("/", 1)[-1], r["sig"].split(":")[0]))
         if src is None:
-            src = next((i for i, d in by_ident.get(_identity(r), []) if abs(d - (r["duration"] or 0)) <= 2), None)
+            src = next((i for key in _identities(r) for i, d in by_ident.get(key, [])
+                        if abs(d - (r["duration"] or 0)) <= 2), None)
         if src is not None:
             con.execute(f"INSERT OR REPLACE INTO features (track_id, {cols}) SELECT ?, {cols} FROM features WHERE track_id = ?", (tid, src))
             reused += 1

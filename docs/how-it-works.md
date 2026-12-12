@@ -24,8 +24,9 @@ Songs are identified by path, but analysis results move with the song:
 | Change | What happens |
 |---|---|
 | Tags edited (e.g. Picard) | tags re-read, analysis kept: the audio did not change |
-| File moved or renamed | matched by file name + size, or by identity (below); analysis copied |
-| Converted (flac → mp3) or another copy | matched by MusicBrainz recording ID, or artist + title, with a length within 2 s; analysis copied |
+| File moved or renamed | matched by file name + size; analysis copied |
+| Moved and re-tagged at once | matched by any identity it still shares (file name, MusicBrainz recording ID, ISRC, artist + title) with a length within 2 s; analysis copied |
+| Converted (flac → mp3) or another copy | matched the same way; analysis copied |
 | File deleted | removed from the database |
 
 When the same song exists in several formats, playlists use the best one

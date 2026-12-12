@@ -49,10 +49,12 @@ def labels(stem: str) -> list[str]:
 class Models:
     def __init__(self, threads: int):
         import essentia
+
+        # Quiet before essentia.standard loads, or it prints an INFO line per process.
+        essentia.log.infoActive = False
+        essentia.log.warningActive = False
         import essentia.standard as es
         import onnxruntime as ort
-
-        essentia.log.warningActive = False
         so = ort.SessionOptions()
         so.intra_op_num_threads = threads
         so.inter_op_num_threads = 1
