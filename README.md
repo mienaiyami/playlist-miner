@@ -8,12 +8,44 @@ modifies your music files.
 
 How it works, in detail: [docs/how-it-works.md](docs/how-it-works.md).
 
+## Technical TL;DR
+
+1. **scan**: mutagen reads tags (artist, title, MusicBrainz IDs, ISRC, RATING...)
+   into SQLite. Syncthing's `.stignore` is honoured. Moved, renamed, re-tagged
+   or flac→mp3-converted files are recognised (file name, MBID, ISRC, artist +
+   title, each with length within 2 s) and keep their analysis.
+2. **enrich**: ListenBrainz play counts for the configured user, and
+   MusicBrainz community genre tags per recording / release group / artist.
+3. **analyze** (once per song, CPU): the middle 2 minutes are decoded
+   (soundfile seeks straight there; Docker reads Windows drives slowly).
+   Essentia DSP gives tempo, key and loudness. **Discogs-EffNet** (ONNX, a CNN
+   trained on Discogs) turns 3-second mel-spectrogram patches into a 1280-d
+   sound embedding plus 400 style scores; small heads on that embedding give
+   moods (happy, sad, relaxed, aggressive, party...), danceability,
+   voice/instrumental and MTG-Jamendo themes.
+4. **deep** (once per song, GPU by default): the middle 30 s go through
+   **CLAP** (`laion/larger_clap_general`), which embeds audio and text in one
+   space, so "sad piano ballad" can be compared with songs; and **MAEST**
+   (a Discogs-trained audio transformer) for 519 finer styles. Audio is
+   analysed at its own level (no gain, no clipping).
+5. **build**: similarity = EffNet + CLAP embeddings. k-means (seeded with last
+   build's centroids, so groups stay stable) gives the Sound playlists that
+   cover the whole library; MAEST + MusicBrainz tags give Style; the mood heads
+   give Mood/Tempo; CLAP text prompts from `vibes.txt` give Vibe; plays give
+   You/Radio. Every playlist is ordered as a chain of nearest neighbours by
+   sound, tempo (half/double aware) and Camelot key, keeping artists apart.
+6. **find / radio / crowd**: CLAP text search, nearest songs to a seed, and
+   votes from public Deezer/ListenBrainz playlists matched to the library.
+
+Everything runs in Docker with the library mounted read-only; large files
+(models, GPU PyTorch) live in host folders, never in Docker's own disk.
+
 ## Setup
 
 1. Copy `config.example.cmd` to `config.cmd` and set the music folder, a models
    folder, a Hugging Face cache folder (CLAP and MAEST, ~1.1 GB, downloaded on
-   first use), a folder for GPU PyTorch (only used by `mine.cmd gpu ...`) and
-   (optionally) your ListenBrainz user name.
+   first use), a folder for GPU PyTorch (~4.5 GB, used by default when set;
+   leave empty for CPU only) and (optionally) your ListenBrainz user name.
 2. Download the models (about 26 MB) into the models folder. In Git Bash:
 
        cd /path/to/models/essentia
