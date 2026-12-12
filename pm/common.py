@@ -29,6 +29,29 @@ LB_USER = os.environ.get("LB_USER", "")
 # never stored in the repo). Needed for metadata lookups by name.
 LB_TOKEN = os.environ.get("LB_TOKEN", "")
 SLASH = os.environ.get("PL_SLASH", "\\")
+# Windows paths of the Docker mounts (set by mine.cmd), so messages show paths
+# that can be opened on the host instead of /app/..., /out/...
+HOST_PATHS = [(Path(c), os.environ.get(h, "")) for c, h in (("/app", "HOST_APP"), ("/out", "HOST_OUT"), ("/music", "HOST_MUSIC"))]
+
+
+def host(path) -> str:
+    """Show a container path as the host (Windows) path when known."""
+    p = Path(path)
+    for cont, h in HOST_PATHS:
+        if h:
+            try:
+                rel = p.relative_to(cont)
+            except ValueError:
+                continue
+            return h.rstrip("\\/") + ("\\" + str(rel).replace("/", "\\") if str(rel) != "." else "")
+    return str(p)
+
+
+def mark_output(path) -> None:
+    """Remember the main file a command produced, for `mine ... -o` to open."""
+    if os.environ.get("MINE_OPEN"):
+        DATA.mkdir(exist_ok=True)
+        (DATA / "open-after.txt").write_text(host(path), encoding="utf-8")
 AUDIO_EXT = {".flac", ".mp3", ".m4a", ".ogg", ".opus", ".wv", ".ape"}
 # When one song exists in several formats, the lowest rank is used in playlists.
 FORMAT_RANK = {".flac": 0, ".wv": 1, ".ape": 1, ".m4a": 2, ".opus": 3, ".ogg": 3, ".mp3": 4}

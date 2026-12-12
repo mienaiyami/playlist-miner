@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .common import DATA, FORMAT_RANK, LIBRARY, OUT, PL_BASE, REPORTS, SLASH, artist_key, db, kv_get, kv_set, norm, safe_name, text_key
+from .common import DATA, FORMAT_RANK, LIBRARY, OUT, PL_BASE, REPORTS, SLASH, artist_key, db, host, kv_get, kv_set, mark_output, norm, safe_name, text_key
 
 MANIFEST = DATA / "generated.json"
 # Marks playlists that `build` refills every run. Remove it from a file name to keep that playlist as it is.
@@ -669,7 +669,10 @@ def build(dry_run: bool = False) -> None:
         REPORTS.mkdir(parents=True, exist_ok=True)
         (REPORTS / "build.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
     print("\n".join(report))
-    print(f"\nbuild: {len(playlists)} playlists, {len(covered)}/{lib.n} songs covered" + ("" if dry_run else f" -> {OUT}"))
+    print(f"\nbuild: {len(playlists)} playlists, {len(covered)}/{lib.n} songs covered" + ("" if dry_run else f" -> {host(OUT)}"))
+    if not dry_run:
+        print(f"report -> {host(REPORTS / 'build.txt')}")
+        mark_output(REPORTS / "build.txt")
 
 
 def find_seed(lib: Lib, query: str) -> int | None:
@@ -699,7 +702,8 @@ def radio_cmd(query: str, size: int) -> None:
     pl = Playlist(f"Radio - {lib.artist[seed]} - {lib.title[seed]}", radio(lib, seed, size), start=seed)
     f = write_playlist(lib, pl)
     record("radio", [f], replace=False)
-    print(f"radio: {len(pl.idx)} songs like '{lib.artist[seed]} - {lib.title[seed]}' -> {f}")
+    print(f"radio: {len(pl.idx)} songs like '{lib.artist[seed]} - {lib.title[seed]}' -> {host(OUT / f)}")
+    mark_output(OUT / f)
 
 
 def find_cmd(queries: list[str], size: int) -> None:
@@ -712,7 +716,8 @@ def find_cmd(queries: list[str], size: int) -> None:
         idx = cap_artists(lib, np.argsort(-z), 3)[:size]
         f = write_playlist(lib, Playlist(f"Find - {query}", idx))
         record("find", [f], replace=False)
-        print(f"find: {len(idx)} songs for '{query}' -> {f}")
+        print(f"find: {len(idx)} songs for '{query}' -> {host(OUT / f)}")
+        mark_output(OUT / f)
         for i in idx[:8]:
             print(f"   {z[i]:4.1f}  {lib.artist[i]} - {lib.title[i]}")
 

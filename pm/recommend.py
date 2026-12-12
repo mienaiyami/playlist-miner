@@ -24,7 +24,7 @@ from collections import Counter
 import time
 import urllib.parse
 
-from .common import DATA, LB_TOKEN, db, http_json, text_key
+from .common import DATA, LB_TOKEN, db, host, http_json, mark_output, text_key
 
 STORE = DATA / "recommendations.json"
 REPORT = DATA / "recommendations.md"
@@ -283,4 +283,5 @@ def recommend(seeds: int = 150, min_rating: int = 6, min_plays: int = 3) -> None
     add_popularity(store, top)
     save_store(store)
     write_report(store)
-    log(f"recommend: {len(store)} songs to try ({dropped} already owned, dropped) -> {REPORT}")
+    log(f"recommend: {len(store)} songs to try ({dropped} already owned, dropped) -> {host(REPORT)}")
+    mark_output(REPORT)

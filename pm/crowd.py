@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .build import Lib, Playlist, cap_artists, leaf, load, record, text_scores, write_playlist
-from .common import REPORTS, db, http_json, norm, safe_name, text_key
+from .common import OUT, REPORTS, db, host, http_json, mark_output, norm, safe_name, text_key
 from .recommend import record_crowd, song_key
 
 _t0 = 0.0
@@ -253,7 +253,7 @@ def crowd(theme: str, playlists: int = 25, size: int = 80, expand: bool = True) 
     from_votes = sum(1 for i in picked if votes[i] > 0)
     from_tags = sum(1 for i in picked if votes[i] == 0 and tags[i] > 0)
     from_sound = len(picked) - from_votes - from_tags
-    log(f"wrote {len(picked)} songs -> {f}  ({from_votes} from public playlists, {from_tags} from tags/styles, "
+    log(f"wrote {len(picked)} songs -> {host(OUT / f)}  ({from_votes} from public playlists, {from_tags} from tags/styles, "
         f"{from_sound} by sound + theme fit)")
 
     # Report.
@@ -282,7 +282,8 @@ def crowd(theme: str, playlists: int = 25, size: int = 80, expand: bool = True) 
                  + (f"  MBID {m['mbid']}" if m["mbid"] else ""))
     report = REPORTS / f"crowd - {safe_name(theme)}.txt"
     report.write_text("\n".join(L) + "\n", encoding="utf-8")
-    log(f"report -> {report}")
+    log(f"report -> {host(report)}")
+    mark_output(report)
     for m in missing.values():
         m.pop("lists", None)
     record_crowd(theme, missing, con)

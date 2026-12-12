@@ -1,6 +1,7 @@
 """playlist-miner command line. Run through mine.cmd (Docker)."""
 
 import argparse
+import os
 import sys
 
 sys.path.insert(0, __import__("os").path.dirname(__file__))
@@ -9,6 +10,11 @@ sys.path.insert(0, __import__("os").path.dirname(__file__))
 def main():
     ap = argparse.ArgumentParser(prog="mine", description="Local music database and playlist generator.")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    # -o: mine.cmd opens the command's main output file in $EDITOR afterwards.
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("-o", "--open", action="store_true", help="open the result in $EDITOR when done")
+    _add = sub.add_parser
+    sub.add_parser = lambda *a, **k: _add(*a, parents=[common], **k)
 
     p = sub.add_parser("update", help="scan + enrich + analyze + deep + build (the usual command)")
     p.add_argument("--workers", type=int, default=0, help="worker processes for both analysis passes (fewer = less memory)")
@@ -53,6 +59,8 @@ def main():
     sub.add_parser("stats", help="show what the database knows")
 
     a = ap.parse_args()
+    if a.open:
+        os.environ["MINE_OPEN"] = "1"
     from pm import analyze, build, crowd, deep, enrich, scan
 
     if a.cmd in ("scan", "update"):

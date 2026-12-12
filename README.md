@@ -73,6 +73,11 @@ With `GPU_TORCH` set in `config.cmd`, the models run on the NVIDIA GPU. The
 first run installs GPU PyTorch (~4.5 GB) into that folder; nothing is added to
 Docker's disk. It adds ~10 s of startup; `mine.cmd cpu <command>` skips the GPU.
 
+Add `-o` to any command to open its result in `$EDITOR` when it finishes (the
+"try these" list for `recommend`, the report for `crowd` and `build`/`update`,
+the playlist for `find`/`radio`); without `EDITOR` the file's default app opens.
+Messages show Windows paths (`mine.cmd` passes the mount locations in).
+
 The steps of `update` also run alone: `scan`, `enrich`, `analyze`
 (`--retry-failed`, `--workers N`), `deep` (`--workers N --threads N`),
 `build` (`--dry-run`).

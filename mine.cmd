@@ -6,20 +6,33 @@ rem                                is set in config.cmd: GPU PyTorch (~4.5 GB) i
 rem                                once into that folder; nothing goes into Docker's disk.
 rem                                Without GPU_TORCH it runs on the CPU.
 rem   mine.cmd cpu <command> ...   force the CPU (starts ~10 s faster, models ~8x slower)
+rem   add -o to open the command's result (list, report or playlist) in %EDITOR%
 setlocal
 if not exist "%~dp0config.cmd" (echo Missing config.cmd: copy config.example.cmd and edit it. & exit /b 1)
 call "%~dp0config.cmd"
 if not exist "%MUSIC%\mined-playlists" mkdir "%MUSIC%\mined-playlists"
 set "ARGS=%*"
 set "EXTRA="
+rem Host paths of the mounts, so messages show paths that open on Windows.
+set "APPDIR=%~dp0"
+set "APPDIR=%APPDIR:~0,-1%"
+if exist "%~dp0data\open-after.txt" del "%~dp0data\open-after.txt"
 if /i "%~1"=="cpu" (set "ARGS=%ARGS:~4%" & goto run)
 if /i "%~1"=="gpu" set "ARGS=%ARGS:~4%"
 if not "%GPU_TORCH%"=="" goto gpu
 
 :run
 rem The fixed container name stops two runs at once (they would deadlock on the database).
-docker run --rm --init --name playlist-miner-run %EXTRA% -e LB_USER=%LB_USER% -e LB_TOKEN -v "%MUSIC%:/music:ro" -v "%MUSIC%\mined-playlists:/out" -v "%MODELS%:/models:ro" -v "%HF%:/hf" -v "%~dp0.:/app" playlist-miner %ARGS%
-exit /b %errorlevel%
+docker run --rm --init --name playlist-miner-run %EXTRA% -e LB_USER=%LB_USER% -e LB_TOKEN -e "HOST_APP=%APPDIR%" -e "HOST_OUT=%MUSIC%\mined-playlists" -e "HOST_MUSIC=%MUSIC%" -v "%MUSIC%:/music:ro" -v "%MUSIC%\mined-playlists:/out" -v "%MODELS%:/models:ro" -v "%HF%:/hf" -v "%~dp0.:/app" playlist-miner %ARGS%
+set RC=%errorlevel%
+if exist "%~dp0data\open-after.txt" call :open
+exit /b %RC%
+
+:open
+rem The command marked its main output (-o): open it in %EDITOR%, else the default app.
+rem PowerShell reads the UTF-8 path, so non-ASCII file names work.
+powershell -NoProfile -Command "$m = '%~dp0data\open-after.txt'; $f = (Get-Content -Raw -Encoding utf8 -LiteralPath $m).Trim(); Remove-Item -LiteralPath $m; if ($env:EDITOR) { & $env:EDITOR $f } else { Invoke-Item -LiteralPath $f }"
+exit /b 0
 
 :gpu
 if exist "%GPU_TORCH%\.installed" goto gpurun
