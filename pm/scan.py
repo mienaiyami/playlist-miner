@@ -9,6 +9,7 @@ from pathlib import Path
 import mutagen
 
 from .common import AUDIO_EXT, LIBRARY, OUT, db, text_key
+from .stignore import Ignore
 
 
 def _first(tags, key: str) -> str:
@@ -52,8 +53,11 @@ def read_tags(path: Path) -> dict | None:
 def scan(rescan: bool = False) -> None:
     con = db()
     known = {r["path"]: (r["id"], r["sig"]) for r in con.execute("SELECT id, path, sig FROM tracks")}
-    seen, read, new_ids = set(), 0, []
+    seen, read, new_ids, ignored_new = set(), 0, [], 0
     skip = {".stfolder", ".stversions", OUT.name, "mined-playlists"}
+    # Skip what Syncthing's .stignore skips. Songs already in the database stay
+    # (they are not treated as deleted); only new files are kept out.
+    ignore = Ignore.load(LIBRARY)
     for dirpath, dirnames, filenames in os.walk(LIBRARY):
         dirnames[:] = [d for d in dirnames if d not in skip]
         for fn in filenames:
@@ -61,6 +65,12 @@ def scan(rescan: bool = False) -> None:
             if p.suffix.lower() not in AUDIO_EXT:
                 continue
             rel = p.relative_to(LIBRARY).as_posix()
+            if ignore.ignored(rel):
+                if rel in known:
+                    seen.add(rel)
+                else:
+                    ignored_new += 1
+                continue
             st = p.stat()
             sig = f"{st.st_size}:{int(st.st_mtime)}"
             seen.add(rel)
@@ -92,7 +102,8 @@ def scan(rescan: bool = False) -> None:
     con.commit()
     total = con.execute("SELECT COUNT(*) FROM tracks").fetchone()[0]
     print(f"scan: {total} tracks ({read} read, {len(new_ids)} new, {reused} of them already analysed"
-          f" as a moved/converted copy, {len(gone)} gone)")
+          f" as a moved/converted copy, {len(gone)} gone"
+          + (f", {ignored_new} skipped by .stignore" if ignored_new else "") + ")")
     if moves or gone:
         # Playlists that build does not regenerate (crowd, radio, find) still hold old paths.
         from .build import relink
