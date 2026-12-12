@@ -1,136 +1,195 @@
 # playlist-miner
 
-Makes playlists from your own music library. It keeps a local database of every
-song (tags, audio analysis, ListenBrainz plays, MusicBrainz genre tags) and
-builds playlists from it: by sound, style, mood, tempo, era, your listening, and
-from public playlists other people made. Runs entirely in Docker and never
-modifies your music files.
+**Playlists from your own music library, built by listening to it.**
 
-How it works, in detail: [docs/how-it-works.md](docs/how-it-works.md).
+playlist-miner analyses every song in a local music folder with audio AI models
+(sound, style, mood, tempo, key), keeps the results in a small local database, and
+writes ready-to-play `.m3u8` playlists: grouped by how songs sound, by style and
+mood, from a plain-English description, or from public playlists on a theme. It
+also suggests songs you don't own yet. Your music files are only ever read.
 
-## Technical TL;DR
+![A crowd run and a find run in the terminal](docs/img/terminal.png)
 
-1. **scan**: mutagen reads tags (artist, title, MusicBrainz IDs, ISRC, RATING...)
-   into SQLite, skipping paths listed in an ignore file (`.minerignore`). Moved, renamed, re-tagged
-   or flac→mp3-converted files are recognised (file name, MBID, ISRC, artist +
-   title, each with length within 2 s) and keep their analysis.
-2. **enrich**: ListenBrainz play counts for the configured user, and
-   MusicBrainz community genre tags per recording / release group / artist.
-3. **analyze** (once per song, CPU): the middle 2 minutes are decoded
-   (soundfile seeks straight there; Docker reads Windows drives slowly).
-   Essentia DSP gives tempo, key and loudness. **Discogs-EffNet** (ONNX, a CNN
-   trained on Discogs) turns 3-second mel-spectrogram patches into a 1280-d
-   sound embedding plus 400 style scores; small heads on that embedding give
-   moods (happy, sad, relaxed, aggressive, party...), danceability,
-   voice/instrumental and MTG-Jamendo themes.
-4. **deep** (once per song, GPU by default): the middle 30 s go through
-   **CLAP** (`laion/larger_clap_general`), which embeds audio and text in one
-   space, so "sad piano ballad" can be compared with songs; and **MAEST**
-   (a Discogs-trained audio transformer) for 519 finer styles. Audio is
-   analysed at its own level (no gain, no clipping).
-5. **build**: similarity = EffNet + CLAP embeddings. k-means (seeded with last
-   build's centroids, so groups stay stable) gives the Sound playlists that
-   cover the whole library; MAEST + MusicBrainz tags give Style; the mood heads
-   give Mood/Tempo; CLAP text prompts from `vibes.txt` give Vibe; plays give
-   You/Radio. Every playlist is ordered as a chain of nearest neighbours by
-   sound, tempo (half/double aware) and Camelot key, keeping artists apart.
-6. **find / radio / crowd / recommend**: CLAP text search; nearest songs to a
-   seed; theme playlists scored on public-playlist votes (each playlist
-   weighted by how on-theme its content is), MusicBrainz tags, MAEST styles,
-   CLAP fit and RATING; and "try these" suggestions for songs you don't own
-   (public playlists, ListenBrainz co-listening and recommendations).
+## What it makes
 
-Everything runs in Docker with the library mounted read-only; large files
-(models, GPU PyTorch) live in host folders, never in Docker's own disk.
+- **Sound groups** covering the whole library: every song lands in a group of
+  songs that sound alike (e.g. "Indie Rock + Indie Pop (relaxed)"), and groups
+  stay stable as you add music.
+- **Style, Mood, Tempo, Era** playlists from the audio analysis (Synthwave, City
+  Pop, Shoegaze, sad, party, workout, focus, 1990s ...).
+- **Vibes from your own words**: each line of `vibes.txt` ("Late Night Drive |
+  dark synthwave for driving at night") becomes a playlist.
+- **`find "sad piano for late night"`**: a playlist from a description, offline.
+- **`radio "song"`**: songs that sound like one song.
+- **`crowd "anime"`**: public playlists on a theme (Deezer, ListenBrainz) used as
+  votes, judged by their content rather than their titles, combined with your
+  library's own tags, styles and sound, so niche songs no public list has get in.
+- **"Try these"**: songs you don't own, ranked from songs you rated or play
+  often and from crowd themes, with MusicBrainz IDs and links to find them.
+- **Smooth ordering**: every playlist is ordered so each song flows into the next
+  (sound, tempo, Camelot key, loudness), with no artist twice in a row.
 
-## Setup
+Playlists use relative paths, so they keep working on a phone or another PC
+that syncs the same folder (tested with foobar2000 and Poweramp).
 
-1. Copy `config.example.env` to `config.env` and set the music folder, a models
-   folder, a Hugging Face cache folder (CLAP and MAEST, ~1.1 GB, downloaded on
-   first use), a folder for GPU PyTorch (~4.5 GB, used by default when set;
-   leave empty for CPU only) and (optionally) your ListenBrainz user name.
-2. Download the models (about 26 MB) into the models folder. In Git Bash:
+| "Try these" suggestions | Crowd report |
+|---|---|
+| ![Try these page](docs/img/recommendations.png) | ![Crowd report page](docs/img/crowd.png) |
 
-       cd /path/to/models/essentia
-       for rel in $(cat /path/to/playlist-miner/models.txt); do for ext in onnx json; do
-         curl -sfLO "https://essentia.upf.edu/models/$rel.$ext"; done; done
+![Build report: all automatic playlists](docs/img/build.png)
 
-3. Build the image (~1.6 GB, CPU-only PyTorch): `docker build -t playlist-miner .`
-4. `mine update`. The first run analyses every song: about 2 songs/s for
-   `analyze`, 0.8 songs/s for `deep`. Later runs only analyse new songs;
-   moved, renamed and converted files keep their analysis.
+## Requirements
+
+| | |
+|---|---|
+| **Docker** | Docker Desktop (Windows, macOS) or Docker Engine (Linux). Everything runs in a container; nothing else is installed on the system. |
+| **Disk** | Docker image ~1.6 GB; models ~1.1 GB; optional GPU PyTorch ~4.5 GB (in a folder you choose); database + caches ~100 MB for 4,500 songs |
+| **Memory** | The analysis uses ~5.6 GB with `--workers 6` (measured); fewer workers use less. The defaults (all cores but two) suit 16 GB+. |
+| **GPU** (optional) | NVIDIA card with a recent driver, for ~8x faster model passes. Not needed: everything also runs on the CPU. |
+| **Music** | A folder of FLAC/MP3/M4A/Ogg/Opus files. Tags matter: artist and title at least; MusicBrainz IDs (e.g. from [Picard](https://picard.musicbrainz.org/)) make matching exact. |
+| **Network** | Only for the first setup, `crowd`, `recommend` and (optional) ListenBrainz play counts. `find`, `radio` and the analysis work offline once models are downloaded. |
+| **Shell** | PowerShell (`*.ps1`) or bash (`*.sh`: Linux, macOS, Git Bash on Windows) |
+
+## Quick start
+
+```sh
+git clone https://github.com/mienaiyami/playlist-miner
+cd playlist-miner
+./setup.ps1        # PowerShell;  or:  ./setup.sh
+```
+
+`setup` checks Docker (and an NVIDIA GPU), asks for your music folder and where to
+keep models, writes `config.env`, downloads the Essentia models (~26 MB) and builds
+the Docker image. It is safe to run again.
+
+Then:
+
+```sh
+./mine.ps1 update          # first run analyses every song: roughly 1 hour per 4,500 songs
+./mine.ps1 find "rainy night piano" -b
+./mine.ps1 crowd "city pop" -b
+./mine.ps1 recommend -b
+```
+
+Playlists appear in `mined-playlists` inside your music folder. Later `update`s
+only analyse new songs (about a minute, plus under a second per new song).
+
+A shortcut saves typing: `function mine { & "C:\path\to\playlist-miner\mine.ps1" @args }`
+in your PowerShell `$PROFILE`, or `alias mine=/path/to/playlist-miner/mine.sh`.
+Below, `mine` stands for either launcher.
 
 ## Commands
 
-Run `mine.ps1` (PowerShell) or `mine.sh` (bash: Linux, macOS, Git Bash); both read
-`config.env`. Below, `mine` stands for either (see the shortcut at the end).
-
     mine update                       scan + enrich + analyze + deep + build: the usual command
-    mine find "sad piano for late night" "warm bossa nova"   songs matching descriptions (offline)
+    mine find "sad piano at night" "warm bossa nova"   playlists matching descriptions (offline)
     mine radio "song title"           songs that sound like one song
-    mine crowd "rainy day" "city pop" theme playlists from public playlists + your tags/sound (--size N)
-    mine recommend                    refresh the "try these" list (data/recommendations.md)
+    mine crowd "rainy day" "city pop" theme playlists from public playlists + your library (--size N)
+    mine recommend                    refresh the "try these" list
     mine stats                        what the database knows
+    mine -h                           all commands and options
 
-With `GPU_TORCH` set in `config.env`, the models run on the NVIDIA GPU. The
-first run installs GPU PyTorch (~4.5 GB) into that folder; nothing is added to
-Docker's disk. It adds ~10 s of startup; `mine cpu <command>` skips the GPU.
+- **`-b`** opens the command's HTML page in the browser (try-these list, crowd or
+  build report); **`-o`** opens the text version (or the playlist) in `$EDITOR`.
+- **`cpu`** before a command skips the GPU, e.g. `mine cpu update` (starts ~10 s
+  faster; the models run ~8x slower).
+- The steps of `update` also run alone: `scan`, `enrich`, `analyze`
+  (`--retry-failed`, `--workers N`), `deep` (`--workers N --threads N`), `build`
+  (`--dry-run`). Fewer `--workers` use less memory.
+- Vibe playlists are defined in `vibes.txt`, one `Name | description` per line.
+  Edit it and run `mine build`.
 
-Reports are written twice: as text for the terminal and as a self-contained
-HTML page (filter box, sortable columns, links; works offline) for previewing:
-`data/recommendations.html`, `data/reports/crowd - <theme>.html`,
-`data/reports/build.html`.
+## Configuration (`config.env`)
 
-- `-o` opens the command's text result in `$EDITOR` (the try-these list, the
-  crowd/build report, or the playlist for `find`/`radio`);
-- `-b` opens its HTML page in the default browser (falls back to the text file
-  for commands without a page). Both can be combined.
+| Key | Meaning |
+|---|---|
+| `MUSIC` | Music folder (use the real folder, not a symlink/junction). Mounted read-only. |
+| `MODELS` | Folder for the Essentia models in `models.txt` |
+| `HF` | Hugging Face cache for CLAP and MAEST (~1.1 GB, downloaded on first use) |
+| `GPU_TORCH` | Folder for GPU PyTorch (~4.5 GB, installed on the first GPU run). Empty = CPU only. |
+| `IGNORE_FILE` | File in the music folder listing paths to skip (default `.minerignore`; e.g. `.stignore` to reuse Syncthing's). Syntax close to `.gitignore`. |
+| `LB_USER` | ListenBrainz user name, for play counts (optional) |
+| `LB_TOKEN` | ListenBrainz user token (optional): lets "try these" look up songs by name. Sent only to the one endpoint that needs it. |
 
-Messages show Windows paths (the launcher passes the mount locations in).
-
-The steps of `update` also run alone: `scan`, `enrich`, `analyze`
-(`--retry-failed`, `--workers N`), `deep` (`--workers N --threads N`),
-`build` (`--dry-run`).
-
-Vibe playlists are defined in `vibes.txt`, one `Name | description` per line.
-Edit it and run `mine build`.
+`config.env` is git-ignored. `config.example.env` documents every key.
 
 ## Output
 
-Playlists go to `mined-playlists` in the music folder, with relative paths so
-they keep working on a synced phone. Names start with a family:
+Playlists go to `mined-playlists` in the music folder. Names start with a family:
 
 | Prefix | |
 |---|---|
 | Sound | the whole library grouped by how it sounds |
 | Style | Discogs styles heard in the audio (Synthwave, City Pop, Shoegaze, ...) |
 | Mood | happy, sad, relaxed, aggressive, party, acoustic, instrumental, danceable |
-| Vibe | your descriptions in `vibes.txt`: dreamy, late night drive, sad piano, ... |
+| Vibe | your descriptions in `vibes.txt` |
 | Tempo | workout, wind down, focus |
 | Era | decades |
 | You | on repeat, hidden gems, forgotten favourites (needs ListenBrainz) |
 | Radio | songs like your most played ones, or any song via `radio` |
-| Find | from `find` |
-| Crowd | from `crowd` |
+| Find / Crowd | from `find` / `crowd` |
 
-Playlist sizes follow the music; songs are ordered so each one flows into the
-next (similar sound, tempo and key).
+**Automatic playlists start with `~ `** and are refilled on every
+`update`/`build`. To keep one, remove the `~ ` from its name (or copy it): it is
+never refilled again, though moved or converted songs in it are still followed.
+Crowd, Find and `radio` playlists are never refilled.
 
-**Auto playlists start with `~ `** and are refilled on every `update`/`build`.
-To keep one, remove the `~ ` from its name (or copy it under another name):
-it is never refilled again, though moved or converted songs in it are still
-followed. Crowd, Find and `radio` playlists have no prefix and are never
-refilled. Sound groups stay stable between runs, so their names rarely change. Reports go to
-`data/reports/`.
+Reports and the "try these" list go to `data/` (git-ignored), each as text and
+as a self-contained HTML page (filter box, sortable columns, links; works
+offline).
 
-## foobar2000 panel
+## How it works
 
-`foobar/mined-playlists-panel.js` is a JScript Panel 3 script (foobar2000 2.x,
-64-bit) that lists the playlist folder in a panel. Click a playlist to open it
-in foobar (or switch to it). Playlists opened from the panel are reloaded when
-their file changes (e.g. after `update`), and `~ ` ones are closed when their
-file disappears; other foobar playlists are never touched. Right-click: open all
-`~ ` playlists, refresh, close the ones it opened.
+1. **scan**: [mutagen](https://mutagen.readthedocs.io/) reads tags (artist,
+   title, MusicBrainz IDs, ISRC, a `RATING` tag) into SQLite, skipping paths in
+   the ignore file. Moved, renamed, re-tagged or flac→mp3-converted files are
+   recognised (file name, MBID, ISRC, artist + title, each with length within
+   2 s) and keep their analysis.
+2. **enrich**: ListenBrainz play counts (optional) and MusicBrainz community genre
+   tags.
+3. **analyze** (once per song, CPU): the middle 2 minutes are decoded.
+   [Essentia](https://essentia.upf.edu/) DSP gives tempo, key and loudness.
+   **Discogs-EffNet** (ONNX) turns 3-second mel-spectrogram patches into a
+   1280-d sound embedding plus 400 style scores; small heads on that embedding
+   give moods, danceability, voice/instrumental and mood/theme tags.
+4. **deep** (once per song, GPU when available): the middle 30 s go through
+   **CLAP** (`laion/larger_clap_general`), which embeds audio and text in one
+   space so a description can be compared with songs, and **MAEST**, a
+   Discogs-trained audio transformer, for 519 finer styles.
+5. **build**: similarity combines the EffNet and CLAP embeddings. k-means
+   (seeded with the previous build, so groups stay stable) gives the Sound
+   groups; MAEST + MusicBrainz tags give Style; the mood heads give Mood and
+   Tempo; CLAP text prompts give Vibe. Each playlist is ordered by a greedy
+   nearest-neighbour chain refined with 2-opt over sound, tempo (half/double
+   aware), Camelot key and loudness.
+6. **find / radio / crowd / recommend**: CLAP text search; nearest songs to a
+   seed; theme playlists scored on public-playlist votes (each playlist weighted
+   by how on-theme its content is, re-posted copies counted once), theme tags,
+   MAEST styles, CLAP fit and ratings; and suggestions from ListenBrainz
+   co-listening of songs you rated or play often.
+
+Details, formulas and measurements: [docs/how-it-works.md](docs/how-it-works.md).
+
+## Privacy and network use
+
+- The music folder is mounted **read-only**; only `mined-playlists` is written.
+- The database, caches, reports and suggestions stay in `data/` on your machine.
+- What leaves the machine: theme words to Deezer and ListenBrainz (`crowd`);
+  MusicBrainz IDs / ISRCs of songs to ListenBrainz and MusicBrainz (tags,
+  popularity, `recommend`); your ListenBrainz user name for play counts. Audio
+  never leaves the machine.
+- Requests are spaced to stay under each service's rate limit, honour
+  ListenBrainz's rate-limit headers, and are cached for 7-14 days. The
+  ListenBrainz token is only sent where required, so a scrobbler using the same
+  token is not affected. See "Network use and rate limits" in
+  [docs/how-it-works.md](docs/how-it-works.md).
+
+## Optional: foobar2000 panel
+
+`foobar/mined-playlists-panel.js` is a [JScript Panel 3](https://www.foobar2000.org/components/view/foo_jscript_panel3)
+script for foobar2000 2.x (64-bit) that lists the playlist folder in a panel.
+Click a playlist to open it in foobar; playlists opened from the panel reload
+when their file changes and close when a `~ ` file disappears. Other foobar
+playlists are never touched.
 
 Setup: enable layout editing (View > Layout), add a **JScript Panel 3** element,
 right-click it > Configure, and replace the script with:
@@ -141,13 +200,45 @@ right-click it > Configure, and replace the script with:
     // @import "C:\path\to\playlist-miner\foobar\mined-playlists-panel.js"
     // ==/PREPROCESSOR==
 
-The folder is the panel property `MINED.FOLDER`.
+Then set the panel property `MINED.FOLDER` to your `mined-playlists` folder.
 
-## Removing it
+## Troubleshooting
 
-A short `mine` command saves typing:
-`function mine { & "C:\path\to\playlist-miner\mine.ps1" @args }` in `$PROFILE`
-(bash: `alias mine=/path/to/playlist-miner/mine.sh`).
+- **Docker Desktop on Windows: C: is filling up.** Docker keeps images and build
+  cache in one virtual disk that does not shrink by itself. playlist-miner keeps
+  its big files (models, GPU PyTorch) in your folders, but image builds leave
+  cache: `docker builder prune` removes it, and compacting the disk returns the
+  space (Docker Desktop's docs, "Reclaim disk space").
+- **Running out of memory**: `mine update --workers 4` (or fewer).
+- **"container name already in use"**: another run is still going; only one run
+  at a time is allowed (two would lock the database).
+- **A song analysed twice or not at all**: `mine stats` lists failed files;
+  `mine analyze --retry-failed` retries them.
+- **Slow on Windows**: Docker reads Windows drives slowly (~40 MB/s); the
+  analysis seeks to the part of each file it needs, but the first run still
+  takes about an hour per 4,500 songs.
 
-Delete this folder, the models, HF and GPU_TORCH folders, then `docker rmi playlist-miner`.
-Generated playlists are in `mined-playlists`.
+## Uninstall
+
+Delete this folder and the folders set as `MODELS`, `HF` and `GPU_TORCH`, then
+`docker rmi playlist-miner`. Generated playlists are in `mined-playlists`.
+
+## Credits and licences
+
+The code is released under the [MIT licence](LICENSE).
+
+The models are downloaded separately by `setup` / on first use and keep their
+own licences:
+
+- [Essentia](https://essentia.upf.edu/models.html) models (Discogs-EffNet and
+  classifier heads), Music Technology Group, Universitat Pompeu Fabra:
+  **CC BY-NC-SA 4.0** (non-commercial).
+- [MAEST](https://huggingface.co/mtg-upf/discogs-maest-30s-pw-129e-519l)
+  (MTG-UPF): no licence on its model card; MTG distributes the MAEST family
+  through Essentia under CC BY-NC-SA 4.0, so treat it as **non-commercial**.
+- [CLAP](https://huggingface.co/laion/larger_clap_general) (LAION): Apache-2.0.
+
+Because of the non-commercial model licences, playlist-miner as a whole is for
+personal, non-commercial use. Data comes from [ListenBrainz](https://listenbrainz.org/),
+[MusicBrainz](https://musicbrainz.org/) and the [Deezer API](https://developers.deezer.com/api),
+used within their public API terms and rate limits.
