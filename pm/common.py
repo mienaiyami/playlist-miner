@@ -101,6 +101,10 @@ def db() -> sqlite3.Connection:
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
     con.executescript(SCHEMA)
+    have = {r[1] for r in con.execute("PRAGMA table_info(tracks)")}
+    if "rating" not in have:  # added later; scan fills it (TAGS_VERSION)
+        con.execute("ALTER TABLE tracks ADD COLUMN rating INTEGER")
+        con.commit()
     return con
 
 

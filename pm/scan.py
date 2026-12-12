@@ -7,9 +7,15 @@ import re
 from pathlib import Path
 
 import mutagen
+from mutagen.easyid3 import EasyID3
 
-from .common import AUDIO_EXT, LIBRARY, OUT, db, text_key
+from .common import AUDIO_EXT, LIBRARY, OUT, db, kv_get, kv_set, text_key
+
+TAGS_VERSION = 2  # 2: RATING
 from .stignore import Ignore
+
+# The user's own RATING (1-10): FLAC "RATING", MP3 "TXXX:rating".
+EasyID3.RegisterTXXXKey("rating", "rating")
 
 
 def _first(tags, key: str) -> str:
@@ -36,6 +42,7 @@ def read_tags(path: Path) -> dict | None:
         else:
             title = path.stem
     year = re.match(r"\d{4}", _first(t, "date") or _first(t, "originaldate"))
+    rating = re.match(r"\d+", _first(t, "rating"))
     return dict(
         artist=artist,
         title=title,
@@ -47,11 +54,16 @@ def read_tags(path: Path) -> dict | None:
         isrc=_first(t, "isrc").upper().replace("-", ""),
         artist_mbid=_first(t, "musicbrainz_artistid").lower(),
         duration=float(getattr(m.info, "length", 0) or 0),
+        # Missing means "not rated yet", not "bad"; kept as NULL.
+        rating=int(rating.group()) if rating and 1 <= int(rating.group()) <= 10 else None,
     )
 
 
 def scan(rescan: bool = False) -> None:
     con = db()
+    # A newly added tag column needs every file's tags read once.
+    if kv_get(con, "tags_version", 0) < TAGS_VERSION:
+        rescan = True
     known = {r["path"]: (r["id"], r["sig"]) for r in con.execute("SELECT id, path, sig FROM tracks")}
     seen, read, new_ids, ignored_new = set(), 0, [], 0
     skip = {".stfolder", ".stversions", OUT.name, "mined-playlists"}
@@ -85,20 +97,22 @@ def scan(rescan: bool = False) -> None:
                 # Re-tagged file (e.g. by Picard): update tags; the audio analysis stays valid.
                 con.execute(
                     "UPDATE tracks SET sig=:sig, artist=:artist, title=:title, album=:album, albumartist=:albumartist,"
-                    " genre=:genre, year=:year, mbid=:mbid, isrc=:isrc, artist_mbid=:artist_mbid, duration=:duration"
+                    " genre=:genre, year=:year, mbid=:mbid, isrc=:isrc, artist_mbid=:artist_mbid, duration=:duration,"
+                    " rating=:rating"
                     " WHERE id=:id",
                     dict(tags, sig=sig, id=old[0]),
                 )
             else:
                 cur = con.execute(
-                    "INSERT INTO tracks (path, sig, artist, title, album, albumartist, genre, year, mbid, isrc, artist_mbid, duration)"
-                    " VALUES (:path, :sig, :artist, :title, :album, :albumartist, :genre, :year, :mbid, :isrc, :artist_mbid, :duration)",
+                    "INSERT INTO tracks (path, sig, artist, title, album, albumartist, genre, year, mbid, isrc, artist_mbid, duration, rating)"
+                    " VALUES (:path, :sig, :artist, :title, :album, :albumartist, :genre, :year, :mbid, :isrc, :artist_mbid, :duration, :rating)",
                     dict(tags, path=rel, sig=sig),
                 )
                 new_ids.append(cur.lastrowid)
     reused, moves = reuse_analysis(con, new_ids, seen)
     gone = [known[p][0] for p in known if p not in seen]
     con.executemany("DELETE FROM tracks WHERE id=?", [(i,) for i in gone])
+    kv_set(con, "tags_version", TAGS_VERSION)
     con.commit()
     total = con.execute("SELECT COUNT(*) FROM tracks").fetchone()[0]
     print(f"scan: {total} tracks ({read} read, {len(new_ids)} new, {reused} of them already analysed"
