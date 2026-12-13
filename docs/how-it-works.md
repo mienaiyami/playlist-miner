@@ -297,6 +297,30 @@ MBIDs are filled by ListenBrainz's bulk name lookup (needs `LB_TOKEN` in
 config.env) or MusicBrainz's ISRC lookup; listener counts come from
 ListenBrainz popularity (top 40-80 entries per run).
 
+### Focused suggestions
+
+`recommend "dreamy shoegaze"` (or an artist / song in the library) works on one
+theme and writes its own report (`data/reports/recommendations - <theme>.html`),
+leaving the overall list unchanged:
+
+1. **Seeds**: liked songs (rated 6+ or played 3+ times) ranked by how well they
+   fit the theme: CLAP match to the description (z-score over the library), or
+   for an artist/song, similarity of sound to it. Only songs with z >= 1 qualify;
+   up to 40, at most 3 per artist; each seed's evidence is weighted by its fit.
+2. **Suggestions**: ListenBrainz similar-recordings of those seeds, scored as in
+   the overall list.
+3. **Theme check**: MusicBrainz tags of the top 300 suggestions (recording,
+   release group, artist; batched, cached) are compared with the theme. The
+   main signal is tag overlap: the share of a suggestion's top 8 tags that are
+   theme tags (for an artist/song, its own top 12 tags, compared loosely so
+   "synth-pop" = "synth pop"; for a description, tags sharing a 5-letter word
+   stem with it, so "dreamy" ~ "dream pop"). CLAP text similarity of the tag
+   lists adds a weaker second opinion (it tells comma-separated genre lists
+   apart poorly). Fit = z(overlap) + 0.5 z(CLAP); final rank = score + 0.8 x
+   fit (clipped to +-2); songs without tags stay neutral. In a test around a
+   darkwave artist, chart-pop suggestions that came in through one seed dropped
+   from rank 6-23 to 31-147.
+
 ## storage: FLAC to MP3 candidates
 
 `storage` reports which FLACs could be converted to MP3 to save space; it never

@@ -50,7 +50,8 @@ def main():
     p.add_argument("--size", type=int, default=80, help="most songs in the playlist (fewer if evidence runs out)")
     p.add_argument("--no-expand", action="store_true", help="only songs public playlists or tags vouch for")
 
-    p = sub.add_parser("recommend", help="refresh 'try these' suggestions (data/recommendations.md)")
+    p = sub.add_parser("recommend", help="'try these' suggestions; optionally around a theme, artist or song")
+    p.add_argument("query", nargs="?", help='e.g. "dreamy shoegaze" or an artist/song in your library')
     p.add_argument("--seeds", type=int, default=150, help="how many of your rated songs to find neighbours for")
     p.add_argument("--min-rating", type=int, default=6, help="lowest RATING used as a seed (1-10)")
     p.add_argument("--min-plays", type=int, default=3, help="plays that make a song a seed (one-off listens don't)")
@@ -86,7 +87,10 @@ def main():
     if a.cmd == "recommend":
         from pm import recommend
 
-        recommend.recommend(a.seeds, a.min_rating, a.min_plays)
+        if a.query:
+            recommend.focus(a.query, min(a.seeds, 40) if a.seeds == 150 else a.seeds, a.min_rating, a.min_plays)
+        else:
+            recommend.recommend(a.seeds, a.min_rating, a.min_plays)
     if a.cmd == "storage":
         from pm import storage
 

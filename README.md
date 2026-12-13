@@ -26,6 +26,10 @@ also suggests songs you don't own yet. Your music files are only ever read.
   library's own tags, styles and sound, so niche songs no public list has get in.
 - **"Try these"**: songs you don't own, ranked from songs you rated or play
   often and from crowd themes, with MusicBrainz IDs and links to find them.
+  Focus it on a theme, artist or song: `recommend "dreamy shoegaze"`.
+- **Storage report**: which FLACs could become MP3 to save space: FLACs made
+  from a lossy source (spectrum check) and low-rated ones, with the space each
+  group would save. It never changes files.
 - **Smooth ordering**: every playlist is ordered so each song flows into the next
   (sound, tempo, Camelot key, loudness), with no artist twice in a row.
 
@@ -87,13 +91,15 @@ Below, `mine` stands for either launcher.
     mine find "sad piano at night" "warm bossa nova"   playlists matching descriptions (offline)
     mine radio "song title"           songs that sound like one song
     mine crowd "rainy day" "city pop" theme playlists from public playlists + your library (--size N)
-    mine recommend                    refresh the "try these" list
+    mine recommend                    refresh the "try these" list (from songs you rated or play often)
+    mine recommend "dreamy shoegaze"  suggestions around a theme; an artist or song from your library also works
     mine storage -b                   which FLACs could become MP3: lossy-source check + your ratings (changes nothing)
     mine stats                        what the database knows
     mine -h                           all commands and options
 
-- **`-b`** opens the command's HTML page in the browser (try-these list, crowd or
-  build report); **`-o`** opens the text version (or the playlist) in `$EDITOR`.
+- **`-b`** opens the command's HTML page in the browser (try-these list, crowd,
+  storage or build report); **`-o`** opens the text version (or the playlist for
+  `find`/`radio`) in `$EDITOR`.
 - **`cpu`** before a command skips the GPU, e.g. `mine cpu update` (starts ~10 s
   faster; the models run ~8x slower).
 - The steps of `update` also run alone: `scan`, `enrich`, `analyze`
@@ -170,7 +176,12 @@ offline).
    seed; theme playlists scored on public-playlist votes (each playlist weighted
    by how on-theme its content is, re-posted copies counted once), theme tags,
    MAEST styles, CLAP fit and ratings; and suggestions from ListenBrainz
-   co-listening of songs you rated or play often.
+   co-listening of songs you rated or play often (optionally only those that
+   match a description or sound like an artist/song, with each suggestion's
+   MusicBrainz tags checked against the theme).
+7. **storage**: the average spectrum of three slices per FLAC reveals a lossy
+   source (a sharp cut-off into silence where real recordings fade out);
+   combined with ratings into convert/keep groups. Report only.
 
 Details, formulas and measurements: [docs/how-it-works.md](docs/how-it-works.md).
 
