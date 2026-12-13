@@ -589,10 +589,12 @@ def gen_eras(lib: Lib, cfg: dict, max_songs: int) -> list[Playlist]:
 
 
 def radio(lib: Lib, seed: int, size: int, per_artist: int = 3) -> list[int]:
-    """The songs most like the seed: mostly sound embedding, partly style profile."""
+    """The songs most like the seed: mostly sound embedding, partly style profile.
+    Only songs at least 1 standard deviation more similar than average, so a
+    seed with few close matches gives a shorter list rather than filler."""
     g = lib.G / (np.linalg.norm(lib.G, axis=1, keepdims=True) + 1e-9)
-    sim = 0.75 * (lib.E @ lib.E[seed]) + 0.25 * (g @ g[seed])
-    order = [i for i in np.argsort(-sim) if i != seed]
+    sim = zscore(0.75 * (lib.E @ lib.E[seed]) + 0.25 * (g @ g[seed]))
+    order = [i for i in np.argsort(-sim) if i != seed and sim[i] >= 1.0]
     return [seed] + cap_artists(lib, order, per_artist)[: size - 1]
 
 
@@ -767,10 +769,11 @@ def build(dry_run: bool = False, only: list[str] | None = None) -> None:
     if not dry_run:
         if auto:
             record("build", files, replace=True)
+            con = db()
+            kv_set(con, "last_build", int(time.time()))
             if getattr(lib, "sound_state", None):
-                con = db()
                 kv_set(con, "sound_clusters", lib.sound_state)
-                con.commit()
+            con.commit()
         else:
             record("ondemand", files, replace=False)
         REPORTS.mkdir(parents=True, exist_ok=True)
@@ -791,6 +794,10 @@ def build(dry_run: bool = False, only: list[str] | None = None) -> None:
                   numeric={0})])
         print(f"report -> {host(page)}  (text: {host(REPORTS / 'build.txt')})")
         mark_output(REPORTS / "build.txt", page)
+        if auto:  # keep the dashboard current with every full build
+            from .dashboard import build_page
+
+            build_page(mark=False)
 
 
 def find_seed(lib: Lib, query: str) -> int | None:
@@ -811,7 +818,10 @@ def find_seed(lib: Lib, query: str) -> int | None:
     return best if best_score >= 0.6 else None
 
 
-def radio_cmd(query: str, size: int) -> None:
+def radio_cmd(query: str, size: int | None) -> None:
+    from .settings import load as load_settings
+
+    size = size or load_settings()["build"]["radio"]["size"]
     lib = load()
     seed = find_seed(lib, query)
     if seed is None:

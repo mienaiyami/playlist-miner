@@ -52,7 +52,7 @@ enabled = true
 [build.radio]       # songs that sound like your most played ones
 enabled = true
 count = 5
-size = 50
+size = 150          # most songs per radio playlist (the closest-sounding first)
 
 # ---------------------------------------------------------------------------
 # Crowd: playlists from public Deezer / ListenBrainz playlists on a theme
@@ -60,7 +60,7 @@ size = 50
 # ---------------------------------------------------------------------------
 [crowd]
 playlists = 25      # public playlists read per source
-size = 80           # most songs per crowd playlist (fewer when evidence runs out)
+size = 150          # most songs per crowd playlist (fewer when evidence runs out)
 cache_days = 7      # re-use fetched playlists for this long; older copies are still used when offline
 
 # ---------------------------------------------------------------------------

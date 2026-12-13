@@ -34,6 +34,11 @@ also suggests songs you don't own yet. Your music files are only ever read.
 - **Storage report**: which FLACs could become MP3 to save space: FLACs made
   from a lossy source (spectrum check) and low-rated ones, with the space each
   group would save. It never changes files.
+- **Dashboard** (`dashboard -b`): one offline page about the library: totals
+  and tag health, a sound map of every song (similar songs sit together; click
+  one for its ten nearest), a searchable song table, styles, moods, tempo,
+  Camelot keys, release years, ratings, storage, and links to every report.
+  Refreshed after every build.
 - **Smooth ordering**: every playlist is ordered so each song flows into the next
   (sound, tempo, Camelot key, loudness), with no artist twice in a row.
 
@@ -98,11 +103,12 @@ Below, `mine` stands for either launcher.
     mine recommend                    refresh the "try these" list (from songs you rated or play often)
     mine recommend "dreamy shoegaze"  suggestions around a theme; an artist or song from your library also works
     mine storage -b                   which FLACs could become MP3: lossy-source check + your ratings (changes nothing)
+    mine dashboard -b                 library dashboard in the browser (also refreshed by every build)
     mine stats                        what the database knows
     mine -h                           all commands and options
 
-- **`-b`** opens the command's HTML page in the browser (try-these list, crowd,
-  storage or build report); **`-o`** opens the text version (or the playlist for
+- **`-b`** opens the command's HTML page in the browser (dashboard, try-these
+  list, crowd, storage or build report); **`-o`** opens the text version (or the playlist for
   `find`/`radio`) in `$EDITOR`.
 - **`cpu`** before a command skips the GPU, e.g. `mine cpu update` (starts ~10 s
   faster; the models run ~8x slower).
@@ -167,7 +173,8 @@ Crowd, Find and `radio` playlists are never refilled.
 
 Reports and the "try these" list go to `data/` (git-ignored), each as text and
 as a self-contained HTML page (filter box, sortable columns, links; works
-offline).
+offline). `data/dashboard.html` links them all; `mine dashboard --remap` lays
+its sound map out afresh (otherwise new songs are added to the existing layout).
 
 ## How it works
 

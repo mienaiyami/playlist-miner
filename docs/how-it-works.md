@@ -386,11 +386,47 @@ stored per file and only new or changed FLACs are measured again.
 Whether you can hear V0/320 at all is personal: an ABX test (e.g. foobar2000's
 ABX Comparator, foo_abx) on a few tracks tells you how much the rest matters.
 
+## dashboard: the library on one page
+
+`dashboard` writes `data/dashboard.html`, and every full `build` refreshes it.
+The page is the template `pm/dashboard.html` with the data embedded as JSON
+(about 1.2 MB for 4,500 songs). It needs no server, makes no requests and
+draws its charts with plain SVG and canvas. Tabs:
+
+- **Overview**: totals, tag and analysis coverage, recently changed files and
+  the largest styles.
+- **Explore**: the sound map and a searchable, sortable song table that share
+  one filter (text, style, mood). Clicking a song shows its details and the ten
+  songs closest to it in the similarity space (the same EffNet + CLAP space
+  `radio` uses). The map can be coloured by energy, happy/sad, tempo, year,
+  rating or plays, each as a single-hue scale. Songs without a value are grey.
+- **Stats**: styles as a two-level tree, a mood map (happy/sad across,
+  calm/energetic up), tempo histogram, Camelot key wheel, release years,
+  ratings and plays, storage by format and the FLAC check, playlists per
+  family. Each chart has hover details and a table view.
+- **Reports**: links to every report and doc, the playlist folder, all
+  playlists and the top "try these" suggestions.
+
+**The sound map** is a t-SNE of the similarity space: PCA to 50 dimensions,
+perplexity 30, 750 iterations (exact algorithm in torch, on the GPU when
+there is one; a first `mine dashboard` took 36 s for 4,500 songs, container
+start included). t-SNE keeps neighbourhoods and not
+distances, so nearby dots sound alike but the gap between two clusters means
+little. Positions are stored in the database (`map_xy`) so the layout stays
+put. A new song is placed at the average position of its five nearest mapped
+songs. The map is recomputed only when over 10 % of songs are unmapped, or
+with `--remap`.
+
+The "similar" list and the map can disagree a little. The list ranks the full
+similarity space, while the map is a 2-D compromise, so a close song can be
+drawn a little apart.
+
 ## Storage
 
 | Path | Contents |
 |---|---|
-| `data/library.db` | SQLite: `tracks`, `features` (analysis, embeddings as float16), `tags`, `listens`, `kv` |
+| `data/library.db` | SQLite: `tracks`, `features` (analysis, embeddings as float16), `tags`, `listens`, `kv`, `map_xy` (sound map), `spectrum` (storage check) |
+| `data/dashboard.html` | the dashboard page |
 | `data/http/` | cached API responses |
 | `data/reports/` | build and crowd reports |
 | `data/generated.json` | which playlist files this tool wrote |

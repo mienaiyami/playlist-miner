@@ -41,7 +41,7 @@ def main():
 
     p = sub.add_parser("radio", help="playlist of songs that sound like a seed song")
     p.add_argument("seed", help="part of a title or 'artist - title'")
-    p.add_argument("--size", type=int, default=60)
+    p.add_argument("--size", type=int, default=None, help="most songs (default: settings.toml [build.radio] size)")
 
     p = sub.add_parser("find", help="playlists from descriptions, e.g. 'sad piano for late night'")
     p.add_argument("queries", nargs="+")
@@ -64,6 +64,9 @@ def main():
     p.add_argument("--limit", type=int, default=0, help="only measure this many new FLACs (for a quick look)")
 
     sub.add_parser("stats", help="show what the database knows")
+
+    p = sub.add_parser("dashboard", help="write data/dashboard.html: library overview, sound map, stats, report links")
+    p.add_argument("--remap", action="store_true", help="recompute the sound map from scratch (new layout)")
 
     a = ap.parse_args()
     if a.open:
@@ -105,6 +108,10 @@ def main():
         storage.report(a.workers, a.limit)
     if a.cmd == "stats":
         build.stats()
+    if a.cmd == "dashboard":
+        from pm import dashboard
+
+        dashboard.build_page(a.remap)
 
 
 if __name__ == "__main__":

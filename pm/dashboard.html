@@ -1,0 +1,919 @@
+<!doctype html>
+<html lang="en" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Library · playlist-miner</title>
+<!-- Template for data/dashboard.html: pm/dashboard.py replaces the DATA placeholder
+     below with the library as JSON. Everything is inline; the page makes no requests. -->
+<style>
+:root{
+  --bg:#fbfbfa;--fg:#1f2328;--mute:#5f656c;--line:#e4e5e7;--row:#f3f4f5;--acc:#3a6ea5;--chip:#eef1f5;--bar:#c9d8ea;
+  --dot:#257de0;--sel:#f47230;--nn:#00b894;--fade:rgba(31,35,40,.13);--nodata:#c4c7cc;
+  --ramp0:#a9c6e8;--ramp1:#0f3a6b;--good:#1a7f4b;--warn:#a15c00;--bad:#b3261e;--focus:#3a6ea5;
+  --sel-bg:#cfe0f5;--shadow:0 6px 24px rgba(20,24,28,.12),0 1px 3px rgba(20,24,28,.08);
+  color-scheme:light;
+}
+:root[data-theme=dark]{
+  --bg:#17191c;--fg:#e6e8ea;--mute:#a2a9b1;--line:#2c3036;--row:#1e2125;--acc:#7fb0e6;--chip:#262a30;--bar:#2f4a68;
+  --dot:#338ced;--sel:#e76624;--nn:#00a888;--fade:rgba(230,232,234,.11);--nodata:#4a4f57;
+  --ramp0:#35587f;--ramp1:#bcdcff;--good:#5cc58a;--warn:#e0a64a;--bad:#f08a80;--focus:#7fb0e6;
+  --sel-bg:#2a4260;--shadow:0 8px 28px rgba(0,0,0,.45),0 1px 3px rgba(0,0,0,.3);
+  color-scheme:dark;
+}
+@media (prefers-color-scheme:dark){:root[data-theme=auto]{
+  --bg:#17191c;--fg:#e6e8ea;--mute:#a2a9b1;--line:#2c3036;--row:#1e2125;--acc:#7fb0e6;--chip:#262a30;--bar:#2f4a68;
+  --dot:#338ced;--sel:#e76624;--nn:#00a888;--fade:rgba(230,232,234,.11);--nodata:#4a4f57;
+  --ramp0:#35587f;--ramp1:#bcdcff;--good:#5cc58a;--warn:#e0a64a;--bad:#f08a80;--focus:#7fb0e6;
+  --sel-bg:#2a4260;--shadow:0 8px 28px rgba(0,0,0,.45),0 1px 3px rgba(0,0,0,.3);
+  color-scheme:dark;
+}}
+*{box-sizing:border-box}
+html{scrollbar-color:var(--line) transparent}
+::selection{background:var(--sel-bg);color:var(--fg)}
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:var(--line);border-radius:5px;border:2px solid var(--bg)}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;caret-color:var(--acc)}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:3px}
+a{color:var(--acc);text-decoration:none;text-underline-offset:3px}a:hover{text-decoration:underline}
+button{font:inherit;color:inherit}
+code{font:12px ui-monospace,Consolas,monospace;color:var(--mute)}
+.num,td.num{font-variant-numeric:tabular-nums}
+svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px}
+
+/* header + tabs */
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+.bar-top{max-width:1360px;margin:0 auto;padding:14px 24px 0;display:flex;align-items:baseline;gap:16px;flex-wrap:wrap}
+.bar-top h1{font-size:18px;margin:0;letter-spacing:-.01em}
+.bar-top .meta{color:var(--mute);font-size:13px}
+.bar-top .end{margin-left:auto;display:flex;gap:8px;align-items:center}
+nav[role=tablist]{max-width:1360px;margin:0 auto;padding:0 18px;display:flex;gap:2px}
+[role=tab]{background:none;border:0;padding:10px 12px 9px;color:var(--mute);cursor:pointer;border-bottom:2px solid transparent;font-weight:500;transition:color .15s ease-out,border-color .2s ease-out}
+[role=tab]:hover{color:var(--fg)}
+[role=tab][aria-selected=true]{color:var(--fg);border-bottom-color:var(--acc)}
+.btn{display:inline-flex;align-items:center;gap:6px;background:var(--chip);border:1px solid transparent;border-radius:6px;padding:4px 9px;cursor:pointer;font-size:13px;color:var(--fg);transition:background .15s ease-out}
+.btn:hover{background:var(--line)}
+.btn.ghost{background:none;color:var(--mute)}.btn.ghost:hover{color:var(--fg);background:var(--chip)}
+main{max-width:1360px;margin:0 auto;padding:24px 24px 72px}
+[role=tabpanel][hidden]{display:none}
+[role=tabpanel]{animation:in .22s cubic-bezier(.16,1,.3,1)}
+@keyframes in{from{opacity:.4;transform:translateY(3px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+h2{font-size:15px;margin:0 0 10px;letter-spacing:-.005em}
+h3{font-size:14px;margin:0 0 4px}
+.note{color:var(--mute);margin:0 0 10px;font-size:13px;max-width:72ch}
+.empty{color:var(--mute);padding:20px 0}
+
+/* overview */
+.lede{font-size:22px;line-height:1.35;margin:0 0 6px;letter-spacing:-.015em;max-width:60ch;font-weight:500;text-wrap:balance}
+.lede b{font-weight:650}
+.sub{color:var(--mute);margin:0 0 28px}
+.ov{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:40px 56px}
+.ov section{border-top:1px solid var(--line);padding-top:14px}
+dl.ledger{display:grid;grid-template-columns:auto 1fr;gap:6px 24px;margin:0}
+dl.ledger dt{color:var(--mute)}dl.ledger dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.health{list-style:none;margin:0;padding:0}
+.health li{display:grid;grid-template-columns:20px minmax(0,1fr) 110px 150px;gap:4px 10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
+.health li:last-child{border:0}
+.health .st{display:flex}.health .st.good{color:var(--good)}.health .st.warn{color:var(--warn)}.health .st.bad{color:var(--bad)}
+.health small{grid-column:2/-1;color:var(--mute);font-size:12px;margin-top:-4px}
+.health .v{text-align:right;color:var(--mute);font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.meter{height:6px;background:var(--row);border-radius:3px;overflow:hidden}
+.meter i{display:block;height:100%;background:var(--bar);border-radius:3px}
+.recent{list-style:none;margin:0;padding:0}
+.recent li{display:flex;gap:12px;padding:5px 0;border-bottom:1px solid var(--line);align-items:baseline}
+.recent li:last-child{border:0}
+.recent .when{color:var(--mute);font-size:12px;min-width:76px;font-variant-numeric:tabular-nums}
+.recent button{all:unset;cursor:pointer;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.recent button:hover{color:var(--acc)}.recent button:focus-visible{outline:2px solid var(--focus)}
+.mute{color:var(--mute)}
+
+/* explore */
+.ex{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;align-items:start}
+.mapwrap{position:relative;height:min(68vh,720px);min-height:420px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg);touch-action:none}
+.mapwrap canvas{display:block;width:100%;height:100%;cursor:crosshair}
+.mapwrap.drag canvas{cursor:grabbing}
+.mapctl{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:4px}
+.mapctl .btn{padding:5px;background:var(--bg);border-color:var(--line);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;margin:10px 2px 0;font-size:12px;color:var(--fg)}
+.legend .sw{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+.legend .grad{display:inline-block;width:120px;height:8px;border-radius:4px;vertical-align:-1px;margin:0 6px}
+.filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:0 0 12px}
+input[type=search],select{padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit}
+input[type=search]{flex:1;min-width:220px;max-width:420px}
+input[type=search]::placeholder{color:var(--mute)}
+.filters label{color:var(--mute);font-size:13px;display:flex;gap:6px;align-items:center}
+.count{color:var(--mute);margin-left:auto;font-size:13px}
+.side{position:sticky;top:96px;max-height:calc(100vh - 112px);overflow:auto;padding-right:4px}
+.side .hint{color:var(--mute);margin:4px 0}
+.song h3{font-size:17px;margin:0;letter-spacing:-.01em;line-height:1.3}
+.song .by{color:var(--mute);margin:2px 0 12px}
+.song dl{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;margin:0 0 12px;font-size:13px}
+.song dt{color:var(--mute)}.song dd{margin:0}
+.song .path{display:flex;gap:6px;align-items:flex-start;margin:0 0 6px}
+.song .path code{flex:1;word-break:break-all;user-select:all}
+.song .acts{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 16px}
+.song h4{font-size:12px;margin:0 0 4px;color:var(--mute);font-weight:600}
+.sim{list-style:none;margin:0;padding:0;counter-reset:s}
+.sim li button{all:unset;box-sizing:border-box;display:grid;grid-template-columns:18px 1fr;gap:2px 6px;width:100%;padding:5px 6px;border-radius:6px;cursor:pointer}
+.sim li button:hover{background:var(--row)}.sim li button:focus-visible{outline:2px solid var(--focus)}
+.sim .n{color:var(--mute);font-size:12px;font-variant-numeric:tabular-nums;text-align:right}
+.sim .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sim .s{grid-column:2;color:var(--mute);font-size:12px;margin-top:-2px}
+.tablewrap{margin-top:28px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{position:sticky;top:83px;background:var(--bg);white-space:nowrap;font-weight:600;color:var(--mute);font-size:12px;z-index:1}
+th button{all:unset;cursor:pointer}th button:focus-visible{outline:2px solid var(--focus)}
+th[aria-sort=ascending] button::after{content:"";display:inline-block;margin-left:5px;border:4px solid transparent;border-bottom:5px solid currentColor;vertical-align:2px}
+th[aria-sort=descending] button::after{content:"";display:inline-block;margin-left:5px;border:4px solid transparent;border-top:5px solid currentColor;vertical-align:-3px}
+td.num,th.num{text-align:right;white-space:nowrap}
+#songs tbody tr{cursor:pointer}
+#songs tbody tr:hover{background:var(--row)}
+#songs tbody tr[aria-selected=true]{background:var(--sel-bg)}
+.clip{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.more{margin:12px 0}
+
+/* stats */
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:40px 56px}
+.stats section{border-top:1px solid var(--line);padding-top:14px;min-width:0}
+.stats section.wide{grid-column:1/-1}
+.chart svg{display:block;width:100%;height:auto;overflow:visible}
+.chart text{fill:var(--mute);font-size:11px;font-family:inherit}
+.chart .axis{stroke:var(--line)}
+.chart .mk{fill:var(--dot);transition:opacity .15s ease-out}
+.chart .mk:hover{opacity:.75}
+.twin{margin-top:8px}
+.twin summary{cursor:pointer;color:var(--mute);font-size:12px;width:max-content}
+.twin summary:hover{color:var(--fg)}
+.twin table{margin-top:6px;font-size:13px}
+.twin th{position:static}
+.tree{list-style:none;margin:0;padding:0}
+.rank{display:grid;grid-template-columns:minmax(120px,190px) minmax(0,1fr) 64px;gap:10px;align-items:center;padding:3px 0}
+.rank .lab{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rank .meter{height:10px;border-radius:2px}.rank .meter i{background:var(--dot);border-radius:0 3px 3px 0;opacity:.85}
+.rank .v{text-align:right;color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
+.tree details>summary{list-style:none;cursor:pointer}
+.tree details>summary::-webkit-details-marker{display:none}
+.tree details>summary .lab::before{content:"";display:inline-block;width:0;height:0;border:4px solid transparent;border-left:5px solid var(--mute);margin-right:7px;transition:transform .15s ease-out;transform-origin:2px 4px}
+.tree details[open]>summary .lab::before{transform:rotate(90deg)}
+.tree details>summary:hover .lab{color:var(--acc)}
+.tree ul{list-style:none;margin:2px 0 8px;padding:0 0 0 16px}
+.tree ul .rank{grid-template-columns:minmax(104px,174px) minmax(0,1fr) 64px}
+.tree ul .meter i{opacity:.55}
+.tree ul button{all:unset;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tree ul button:hover{color:var(--acc);text-decoration:underline}
+.tree ul button:focus-visible{outline:2px solid var(--focus)}
+.moodmap{position:relative;aspect-ratio:1.35;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.moodmap canvas{width:100%;height:100%;display:block;cursor:crosshair}
+.quad{position:absolute;font-size:11px;color:var(--mute);pointer-events:none;padding:8px 10px}
+.stack{display:flex;height:22px;gap:2px;border-radius:4px;overflow:hidden;margin:6px 0 8px}
+.stack i{display:block;height:100%}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+
+/* reports */
+.rp{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:40px 56px}
+.rp section{border-top:1px solid var(--line);padding-top:14px;min-width:0}
+.links{list-style:none;margin:0;padding:0}
+.links li{display:flex;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
+.links li:last-child{border:0}
+.links .when{margin-left:auto;color:var(--mute);font-size:12px;white-space:nowrap}
+.links .kind{color:var(--mute)}
+.folder{display:flex;gap:8px;align-items:center;margin:0 0 12px;flex-wrap:wrap}
+.folder code{font-size:13px;color:var(--fg);background:var(--chip);padding:3px 8px;border-radius:5px;user-select:all}
+.tag{font-size:12px;color:var(--mute)}
+
+#tip{position:fixed;z-index:20;pointer-events:none;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:12px;line-height:1.4;box-shadow:var(--shadow);max-width:320px;opacity:0;transition:opacity .12s ease-out}
+#tip.on{opacity:1}
+#tip b{font-weight:600}#tip .m{color:var(--mute)}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(8px);background:var(--fg);color:var(--bg);padding:7px 14px;border-radius:8px;font-size:13px;opacity:0;transition:opacity .18s ease-out,transform .25s cubic-bezier(.16,1,.3,1);pointer-events:none}
+#toast.on{opacity:1;transform:translateX(-50%)}
+
+@media (max-width:1000px){.ov,.stats,.rp,.ex{grid-template-columns:minmax(0,1fr)}.side{position:static;max-height:none}.pair{grid-template-columns:1fr}}
+@media (forced-colors:active){.chart .mk,.meter i,.stack i{forced-color-adjust:none}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-ok" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16.5 9"/></symbol>
+  <symbol id="i-part" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-low" viewBox="0 0 24 24"><path d="M12 3.5 21.5 20h-19z"/><path d="M12 10v4.5M12 17.3v.2"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></symbol>
+  <symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
+  <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></symbol>
+</svg>
+
+<header>
+  <div class="bar-top">
+    <h1>Music library</h1>
+    <span class="meta" id="meta"></span>
+    <div class="end"><button class="btn ghost" id="theme" type="button" aria-label="Theme"></button></div>
+  </div>
+  <nav role="tablist" aria-label="Sections">
+    <button role="tab" id="tab-overview" aria-controls="p-overview" aria-selected="true">Overview</button>
+    <button role="tab" id="tab-explore" aria-controls="p-explore" aria-selected="false" tabindex="-1">Explore</button>
+    <button role="tab" id="tab-stats" aria-controls="p-stats" aria-selected="false" tabindex="-1">Stats</button>
+    <button role="tab" id="tab-reports" aria-controls="p-reports" aria-selected="false" tabindex="-1">Reports</button>
+  </nav>
+</header>
+
+<main>
+  <section role="tabpanel" id="p-overview" aria-labelledby="tab-overview"></section>
+
+  <section role="tabpanel" id="p-explore" aria-labelledby="tab-explore" hidden>
+    <div class="filters">
+      <input type="search" id="q" placeholder="Search artist, title, album or style   ( / )" aria-label="Search songs">
+      <label>Style <select id="f-style"><option value="">any</option></select></label>
+      <label>Mood <select id="f-mood"><option value="">any</option></select></label>
+      <label>Colour by <select id="colorby">
+        <option value="none">nothing</option><option value="energy">energy</option><option value="valence">happy ↔ sad</option>
+        <option value="bpm">tempo (BPM)</option><option value="year">year</option><option value="rating">your rating</option><option value="plays">plays</option>
+      </select></label>
+      <span class="count" id="count"></span>
+    </div>
+    <div class="ex">
+      <div>
+        <div class="mapwrap" id="mapwrap">
+          <canvas id="map" tabindex="0" aria-label="Sound map: every song placed near the songs that sound like it. Use the table below for the same songs as text."></canvas>
+          <div class="mapctl">
+            <button class="btn" type="button" id="zin" aria-label="Zoom in"><svg class="i"><use href="#i-plus"/></svg></button>
+            <button class="btn" type="button" id="zout" aria-label="Zoom out"><svg class="i"><use href="#i-minus"/></svg></button>
+            <button class="btn" type="button" id="zfit" aria-label="Show all"><svg class="i"><use href="#i-fit"/></svg></button>
+          </div>
+        </div>
+        <div class="legend" id="legend"></div>
+      </div>
+      <aside class="side" id="detail" aria-live="polite"></aside>
+    </div>
+    <div class="tablewrap">
+      <table id="songs"><thead></thead><tbody></tbody></table>
+      <div class="more" id="more"></div>
+    </div>
+  </section>
+
+  <section role="tabpanel" id="p-stats" aria-labelledby="tab-stats" hidden><div class="stats" id="statsgrid"></div></section>
+  <section role="tabpanel" id="p-reports" aria-labelledby="tab-reports" hidden></section>
+</main>
+<div id="tip" role="tooltip"></div>
+<div id="toast" role="status"></div>
+
+<script>
+"use strict";
+const D = /*__DATA__*/{};
+const S = D.songs || {artist: []};
+const N = S.artist.length;
+
+// ---------------------------------------------------------------- helpers
+const $ = (s, r = document) => r.querySelector(s);
+const nf = new Intl.NumberFormat();
+const n0 = v => nf.format(Math.round(v));
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
+const gb = b => b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB";
+const icon = (id, cls = "i") => `<svg class="${cls}" aria-hidden="true"><use href="#i-${id}"/></svg>`;
+const mmss = s => s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "";
+const day = t => t ? new Date(t * 1000).toLocaleDateString(undefined, {year: "numeric", month: "short", day: "numeric"}) : "";
+const ago = t => {
+  if (!t) return "";
+  const d = (Date.now() / 1000 - t) / 86400;
+  return d < 1 ? "today" : d < 2 ? "yesterday" : d < 30 ? `${Math.floor(d)} days ago` : day(t);
+};
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const name = i => `${S.artist[i] || "Unknown artist"} – ${S.title[i] || "Untitled"}`;
+const MOODS = {happy: "Happy", sad: "Sad", relaxed: "Relaxed", aggressive: "Aggressive", party: "Party"};
+const CAMELOT = {"1A": "A♭ minor", "1B": "B major", "2A": "E♭ minor", "2B": "F♯ major", "3A": "B♭ minor", "3B": "D♭ major",
+  "4A": "F minor", "4B": "A♭ major", "5A": "C minor", "5B": "E♭ major", "6A": "G minor", "6B": "B♭ major", "7A": "D minor",
+  "7B": "F major", "8A": "A minor", "8B": "C major", "9A": "E minor", "9B": "G major", "10A": "B minor", "10B": "D major",
+  "11A": "F♯ minor", "11B": "A major", "12A": "D♭ minor", "12B": "E major"};
+
+function hex(c) { c = c.replace("#", ""); return [0, 2, 4].map(k => parseInt(c.slice(k, k + 2), 16)); }
+// Sequential ramp between the theme's light and dark step of one hue.
+function ramp(t) {
+  const a = hex(css("--ramp0")), b = hex(css("--ramp1"));
+  t = Math.max(0, Math.min(1, t));
+  return `rgb(${a.map((v, k) => Math.round(v + (b[k] - v) * t)).join(",")})`;
+}
+
+// One tooltip for everything: SVG/HTML marks carry data-tip, canvases call tip() directly.
+const tipEl = $("#tip");
+function tip(html, x, y) {
+  tipEl.innerHTML = html;
+  tipEl.classList.add("on");
+  const r = tipEl.getBoundingClientRect();
+  let left = x + 14, top = y + 14;
+  if (left + r.width > innerWidth - 8) left = x - r.width - 14;
+  if (top + r.height > innerHeight - 8) top = y - r.height - 14;
+  tipEl.style.left = left + "px"; tipEl.style.top = top + "px";
+}
+const untip = () => tipEl.classList.remove("on");
+document.addEventListener("mousemove", e => {
+  const t = e.target.closest && e.target.closest("[data-tip]");
+  if (t) tip(t.dataset.tip, e.clientX, e.clientY);
+  else if (!e.target.closest("canvas")) untip();
+});
+let toastT;
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("on");
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 1600);
+}
+function copy(text, what) {
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(
+    () => toast(`Copied ${what}`),
+    () => { prompt("Copy this:", text); });
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-copy]");
+  if (b) copy(b.dataset.copy, b.dataset.what || "to the clipboard");
+});
+
+// ---------------------------------------------------------------- theme
+const THEMES = ["auto", "light", "dark"];
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  const b = $("#theme");
+  b.innerHTML = icon({auto: "auto", light: "sun", dark: "moon"}[t]) + `<span>${{auto: "System", light: "Light", dark: "Dark"}[t]}</span>`;
+  b.title = "Theme: " + t + " (click to change)";
+  try { localStorage.setItem("pm-theme", t); } catch (e) {}
+  redrawAll();
+}
+$("#theme").addEventListener("click", () => setTheme(THEMES[(THEMES.indexOf(document.documentElement.dataset.theme) + 1) % 3]));
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => redrawAll());
+
+// ---------------------------------------------------------------- tabs
+const TABS = ["overview", "explore", "stats", "reports"];
+const drawn = {};
+function show(id, focus) {
+  if (!TABS.includes(id)) id = "overview";
+  for (const t of TABS) {
+    const tab = $("#tab-" + t), on = t === id;
+    tab.setAttribute("aria-selected", on); tab.tabIndex = on ? 0 : -1;
+    $("#p-" + t).hidden = !on;
+  }
+  if (focus) $("#tab-" + id).focus();
+  if (location.hash.slice(1) !== id) history.replaceState(null, "", "#" + id);
+  if (!drawn[id]) { drawn[id] = true; ({overview: drawOverview, explore: initExplore, stats: drawStats, reports: drawReports})[id](); }
+  else if (id === "explore") Atlas.resize();
+  untip();
+}
+document.querySelectorAll("[role=tab]").forEach((tab, k) => {
+  tab.addEventListener("click", () => show(TABS[k]));
+  tab.addEventListener("keydown", e => {
+    const d = {ArrowRight: 1, ArrowLeft: -1}[e.key];
+    if (d) { e.preventDefault(); show(TABS[(k + d + 4) % 4], true); }
+  });
+});
+addEventListener("hashchange", () => show(location.hash.slice(1)));
+function redrawAll() {
+  if (drawn.explore) { Atlas.draw(); legend(); }
+  if (drawn.stats) { $("#statsgrid").innerHTML = ""; drawStats(); }
+}
+
+// ---------------------------------------------------------------- overview
+function drawOverview() {
+  const el = $("#p-overview"), s = D.summary;
+  if (!s) { el.innerHTML = `<p class="empty">No data yet. Run <code>mine update</code> (or <code>mine dashboard</code>) to fill this page.</p>`; return; }
+  const auto = D.playlists.filter(p => p.auto), kept = D.playlists.filter(p => !p.auto);
+  const health = D.health.map(h => {
+    const r = h.of ? h.have / h.of : 0, st = r >= .95 ? ["good", "ok", "Complete"] : r >= .5 ? ["warn", "part", "Partial"] : ["bad", "low", "Mostly missing"];
+    return `<li><span class="st ${st[0]}" title="${st[2]}">${icon(st[1])}<span hidden>${st[2]}</span></span>
+      <span>${esc(h.label)}</span><span class="meter" aria-hidden="true"><i style="width:${(r * 100).toFixed(1)}%"></i></span>
+      <span class="v">${n0(h.have)} of ${n0(h.of)} · ${pct(h.have, h.of)}%</span>${h.note ? `<small>${esc(h.note)}</small>` : ""}</li>`;
+  }).join("");
+  const recent = [...Array(N).keys()].sort((a, b) => S.mtime[b] - S.mtime[a]).slice(0, 12)
+    .map(i => `<li><span class="when">${esc(ago(S.mtime[i]))}</span><button type="button" data-song="${i}">${esc(name(i))}</button></li>`).join("");
+  const rated = S.rating.filter(r => r).length;
+  el.innerHTML = `
+    <p class="lede"><b>${n0(s.songs)}</b> songs by <b>${n0(s.artists)}</b> artists: <b>${n0(s.hours)}</b> hours of music in <b>${gb(s.bytes)}</b>.</p>
+    <p class="sub">${n0(s.played)} songs played at least once (${n0(s.listens)} listens on ListenBrainz) · ${n0(rated)} rated by you ·
+      ${auto.length} automatic playlists${kept.length ? ` and ${kept.length} kept or on-demand ones` : ""}${D.last_build ? `, last built ${esc(ago(D.last_build))}` : ""}.</p>
+    <div class="ov">
+      <section><h2>Library</h2><dl class="ledger">
+        <dt>Songs (one copy each)</dt><dd>${n0(s.songs)}</dd>
+        <dt>Files</dt><dd>${n0(s.files)}</dd>
+        <dt>Extra copies (FLAC/MP3 twins)</dt><dd>${n0(s.copies)}</dd>
+        ${D.formats.map(f => `<dt>&nbsp;&nbsp;${esc(f.fmt.toUpperCase())}</dt><dd>${n0(f.files)} files · ${gb(f.bytes)}</dd>`).join("")}
+        <dt>Playing time</dt><dd>${n0(s.hours)} h</dd>
+        <dt>Artists</dt><dd>${n0(s.artists)}</dd>
+        <dt>Songs played</dt><dd>${n0(s.played)} · ${pct(s.played, s.songs)}%</dd>
+        <dt>Listens</dt><dd>${n0(s.listens)}</dd>
+        <dt>Songs in automatic playlists</dt><dd>${n0(D.auto_entries)}</dd>
+        <dt>Suggestions to get</dt><dd>${n0(D.recs.count)}</dd>
+      </dl></section>
+      <section><h2>Tag and analysis health</h2>
+        <p class="note">What the playlists can rely on. Tags are added in Picard; analysis runs with <code>mine update</code>.</p>
+        <ul class="health">${health}</ul></section>
+      <section><h2>Recently added or retagged</h2>
+        <p class="note">By file date, so a Picard retag counts too.</p>
+        <ul class="recent">${recent}</ul></section>
+      <section><h2>Where the music sits</h2>
+        <p class="note">Largest styles by song count. More in Stats; every song on the map in Explore.</p>
+        <div id="ov-styles"></div></section>
+    </div>`;
+  $("#ov-styles").innerHTML = rankRows(countBy(S.parent).slice(0, 8), S.artist.length, "parent");
+  el.addEventListener("click", e => {
+    const b = e.target.closest("[data-song]");
+    if (b) { show("explore"); select(+b.dataset.song, true); }
+    const f = e.target.closest("[data-filter]");
+    if (f) filterTo(f.dataset.filter, f.dataset.value);
+  });
+}
+
+function countBy(arr) {
+  const m = new Map();
+  arr.forEach(v => { if (v) m.set(v, (m.get(v) || 0) + 1); });
+  return [...m].sort((a, b) => b[1] - a[1]);
+}
+function rankRows(rows, of, filter) {
+  const max = Math.max(1, ...rows.map(r => r[1]));
+  return rows.map(([k, v]) => `<div class="rank"><span class="lab">${filter
+      ? `<a href="#explore" data-filter="${filter}" data-value="${esc(k)}" title="Show on the map">${esc(k)}</a>` : esc(k)}</span>
+    <span class="meter" data-tip="<b>${esc(k)}</b><br>${n0(v)} songs · ${pct(v, of)}%"><i style="width:${100 * v / max}%"></i></span>
+    <span class="v">${n0(v)}</span></div>`).join("");
+}
+
+// ---------------------------------------------------------------- explore: filters + table
+const F = {q: "", style: "", mood: "", color: "none"};
+let mask = null;          // Uint8Array of matches, or null for "everything"
+let shown = [];           // song indices in table order
+let sel = -1;
+const hay = Array.from({length: N}, (_, i) => `${S.artist[i]} ${S.title[i]} ${S.album[i]} ${S.style[i]} ${S.parent[i]}`.toLowerCase());
+
+function computeMask() {
+  const q = F.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!q.length && !F.style && !F.mood) { mask = null; return; }
+  mask = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    if (F.style && S.style[i] !== F.style && S.parent[i] !== F.style) continue;
+    if (F.mood && (S.mood[i] || "none") !== F.mood) continue;
+    if (q.length && !q.every(w => hay[i].includes(w))) continue;
+    mask[i] = 1;
+  }
+}
+function filterTo(kind, value) {
+  show("explore");
+  F.style = kind === "style" || kind === "parent" ? value : "";
+  F.mood = kind === "mood" ? value : "";
+  F.q = "";
+  $("#q").value = ""; $("#f-style").value = F.style; $("#f-mood").value = F.mood;
+  refresh();
+}
+
+const COLS = [
+  {k: "artist", l: "Artist", g: i => S.artist[i]},
+  {k: "title", l: "Title", g: i => S.title[i]},
+  {k: "album", l: "Album", g: i => S.album[i]},
+  {k: "style", l: "Style", g: i => S.style[i]},
+  {k: "mood", l: "Mood", g: i => MOODS[S.mood[i]] || ""},
+  {k: "bpm", l: "BPM", n: 1, g: i => S.bpm[i]},
+  {k: "key", l: "Key", g: i => S.key[i], s: i => S.key[i] ? parseInt(S.key[i]) * 2 + (S.key[i].endsWith("B") ? 1 : 0) : 99},
+  {k: "year", l: "Year", n: 1, g: i => S.year[i] || ""},
+  {k: "rating", l: "Rating", n: 1, g: i => S.rating[i] || ""},
+  {k: "plays", l: "Plays", n: 1, g: i => S.plays[i] || ""},
+  {k: "dur", l: "Length", n: 1, g: i => mmss(S.dur[i]), s: i => S.dur[i]},
+];
+const sort = {k: "plays", dir: -1};
+let limit = 200;
+
+function refresh() {
+  computeMask();
+  const idx = [];
+  for (let i = 0; i < N; i++) if (!mask || mask[i]) idx.push(i);
+  const c = COLS.find(c => c.k === sort.k), key = c.s || c.g, d = sort.dir;
+  idx.sort((a, b) => {
+    let x = key(a), y = key(b);
+    if (c.n || c.s) { x = +x || 0; y = +y || 0; return d * (x - y) || a - b; }
+    return d * String(x).localeCompare(String(y)) || a - b;
+  });
+  shown = idx; limit = 200;
+  $("#count").textContent = mask ? `${n0(idx.length)} of ${n0(N)} songs match` : `${n0(N)} songs`;
+  renderTable(); Atlas.draw(); legend();
+}
+function renderTable() {
+  $("#songs thead").innerHTML = "<tr>" + COLS.map(c =>
+    `<th class="${c.n ? "num" : ""}" ${sort.k === c.k ? `aria-sort="${sort.dir > 0 ? "ascending" : "descending"}"` : ""}><button type="button" data-sort="${c.k}">${c.l}</button></th>`).join("") + "</tr>";
+  $("#songs tbody").innerHTML = shown.slice(0, limit).map(i => `<tr data-i="${i}" ${i === sel ? 'aria-selected="true"' : ""}>` + COLS.map(c =>
+    `<td class="${c.n ? "num" : "clip"}">${esc(c.g(i))}</td>`).join("") + "</tr>").join("");
+  const left = shown.length - limit;
+  $("#more").innerHTML = left > 0 ? `<button class="btn" type="button" id="morebtn">Show ${n0(Math.min(left, 400))} more (${n0(left)} not shown)</button>` : "";
+}
+
+// ---------------------------------------------------------------- explore: sound map
+const Atlas = {
+  cv: null, ctx: null, w: 0, h: 0, dpr: 1, s: 1, ox: 0, oy: 0, fit: 1, moved: false, hover: -1,
+  px: new Float32Array(N), py: new Float32Array(N),
+  init() {
+    this.cv = $("#map"); this.ctx = this.cv.getContext("2d");
+    new ResizeObserver(() => this.resize()).observe($("#mapwrap"));
+    let drag = null;
+    this.cv.addEventListener("pointerdown", e => { drag = {x: e.clientX, y: e.clientY, ox: this.ox, oy: this.oy, moved: false}; this.cv.setPointerCapture(e.pointerId); });
+    this.cv.addEventListener("pointermove", e => {
+      if (drag) {
+        const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+        if (Math.abs(dx) + Math.abs(dy) > 4) { drag.moved = true; $("#mapwrap").classList.add("drag"); }
+        if (drag.moved) { this.ox = drag.ox + dx; this.oy = drag.oy + dy; this.moved = true; untip(); this.draw(); return; }
+      }
+      const r = this.cv.getBoundingClientRect(), i = this.nearest(e.clientX - r.left, e.clientY - r.top);
+      if (i !== this.hover) { this.hover = i; this.draw(); }
+      if (i >= 0) tip(songTip(i), e.clientX, e.clientY); else untip();
+    });
+    this.cv.addEventListener("pointerup", e => {
+      if (drag && !drag.moved) {
+        const r = this.cv.getBoundingClientRect(), i = this.nearest(e.clientX - r.left, e.clientY - r.top);
+        if (i >= 0) select(i);
+      }
+      drag = null; $("#mapwrap").classList.remove("drag");
+    });
+    this.cv.addEventListener("pointerleave", () => { if (this.hover >= 0) { this.hover = -1; this.draw(); } untip(); });
+    this.cv.addEventListener("wheel", e => {
+      e.preventDefault();
+      const r = this.cv.getBoundingClientRect();
+      this.zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015)), e.clientX - r.left, e.clientY - r.top);
+    }, {passive: false});
+    this.cv.addEventListener("dblclick", () => this.reset());
+    this.cv.addEventListener("keydown", e => {
+      const k = {"+": 1.4, "=": 1.4, "-": 1 / 1.4}[e.key];
+      if (k) this.zoom(k, this.w / 2, this.h / 2);
+      else if (e.key === "0") this.reset();
+      else if (e.key.startsWith("Arrow")) {
+        e.preventDefault();
+        const st = 40, m = {ArrowLeft: [st, 0], ArrowRight: [-st, 0], ArrowUp: [0, st], ArrowDown: [0, -st]}[e.key];
+        this.ox += m[0]; this.oy += m[1]; this.moved = true; this.draw();
+      }
+    });
+    $("#zin").onclick = () => this.zoom(1.5, this.w / 2, this.h / 2);
+    $("#zout").onclick = () => this.zoom(1 / 1.5, this.w / 2, this.h / 2);
+    $("#zfit").onclick = () => this.reset();
+  },
+  resize() {
+    const r = $("#mapwrap").getBoundingClientRect();
+    if (!r.width) return;
+    const cx = (this.w / 2 - this.ox) / this.s, cy = (this.h / 2 - this.oy) / this.s, k = this.s / this.fit;
+    this.dpr = devicePixelRatio || 1; this.w = r.width; this.h = r.height;
+    this.cv.width = Math.round(this.w * this.dpr); this.cv.height = Math.round(this.h * this.dpr);
+    let ext = 1e-9;
+    for (let i = 0; i < N; i++) ext = Math.max(ext, Math.abs(S.x[i]), Math.abs(S.y[i]));
+    this.fit = 0.46 * Math.min(this.w, this.h) / ext;
+    if (!this.moved) this.reset(true);
+    else { this.s = this.fit * k; this.ox = this.w / 2 - cx * this.s; this.oy = this.h / 2 - cy * this.s; this.draw(); }
+  },
+  reset(quiet) { this.s = this.fit; this.ox = this.w / 2; this.oy = this.h / 2; this.moved = false; this.draw(); },
+  zoom(f, mx, my) {
+    const s = Math.max(this.fit * 0.6, Math.min(this.fit * 60, this.s * f));
+    f = s / this.s; this.s = s;
+    this.ox = mx - (mx - this.ox) * f; this.oy = my - (my - this.oy) * f; this.moved = true; this.draw();
+  },
+  centerOn(i) {
+    const x = this.ox + S.x[i] * this.s, y = this.oy + S.y[i] * this.s;
+    if (x < 40 || y < 40 || x > this.w - 40 || y > this.h - 40) { this.ox += this.w / 2 - x; this.oy += this.h / 2 - y; this.moved = true; }
+  },
+  nearest(mx, my) {
+    let best = -1, bd = 100; // within 10 px
+    for (let i = 0; i < N; i++) {
+      if (mask && !mask[i] && i !== sel) continue;
+      const dx = this.px[i] - mx, dy = this.py[i] - my, d = dx * dx + dy * dy;
+      if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+  },
+  draw() {
+    if (!this.ctx || !this.w) return;
+    const c = this.ctx, dpr = this.dpr, r = Math.max(2.2, Math.min(5.5, 2.4 * Math.sqrt(this.s / this.fit)));
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, this.w, this.h);
+    for (let i = 0; i < N; i++) { this.px[i] = this.ox + S.x[i] * this.s; this.py[i] = this.oy + S.y[i] * this.s; }
+    const col = colorFn(), fade = css("--fade"), bg = css("--bg");
+    const dot = (i, rad, fill, ring) => {
+      c.beginPath(); c.arc(this.px[i], this.py[i], rad, 0, 6.2832);
+      if (ring) { c.lineWidth = 2; c.strokeStyle = ring; c.stroke(); }
+      c.fillStyle = fill; c.fill();
+    };
+    if (mask) { c.fillStyle = fade; for (let i = 0; i < N; i++) if (!mask[i]) { c.beginPath(); c.arc(this.px[i], this.py[i], r * .85, 0, 6.2832); c.fill(); } }
+    c.globalAlpha = F.color === "none" ? 0.72 : 0.92;
+    for (let i = 0; i < N; i++) if (!mask || mask[i]) dot(i, r, col(i));
+    c.globalAlpha = 1;
+    if (sel >= 0) {
+      const nn = S.nn[sel];
+      c.strokeStyle = css("--nn"); c.lineWidth = 1; c.globalAlpha = .45;
+      for (const j of nn) { c.beginPath(); c.moveTo(this.px[sel], this.py[sel]); c.lineTo(this.px[j], this.py[j]); c.stroke(); }
+      c.globalAlpha = 1;
+      for (const j of nn) dot(j, r + 1.5, css("--nn"), bg);
+      dot(sel, r + 3, css("--sel"), bg);
+    }
+    if (this.hover >= 0) { c.beginPath(); c.arc(this.px[this.hover], this.py[this.hover], r + 5, 0, 6.2832); c.lineWidth = 2; c.strokeStyle = css("--fg"); c.stroke(); }
+  },
+};
+
+// Colour-by: one sequential hue (never a rainbow); songs without the value are grey.
+const COLOR = {
+  energy: {g: i => S.energy[i], lo: 0, hi: 1, a: "calm", b: "energetic"},
+  valence: {g: i => (S.valence[i] + 1) / 2, lo: 0, hi: 1, a: "sad", b: "happy"},
+  bpm: {g: i => S.bpm[i] || null, lo: 70, hi: 170, a: "70 BPM", b: "170+"},
+  year: {g: i => S.year[i] || null, lo: null, hi: null, a: "", b: ""},
+  rating: {g: i => S.rating[i] || null, lo: 1, hi: 10, a: "1", b: "10", none: "not rated yet"},
+  plays: {g: i => S.plays[i] ? Math.log10(S.plays[i] + 1) : null, lo: 0, hi: null, a: "1 play", b: ""},
+};
+(() => {
+  const ys = S.year.filter(y => y > 1900).sort((a, b) => a - b);
+  COLOR.year.lo = ys[Math.floor(ys.length * .02)] || 1960; COLOR.year.hi = ys[Math.floor(ys.length * .98)] || 2025;
+  COLOR.year.a = String(COLOR.year.lo); COLOR.year.b = String(COLOR.year.hi);
+  const mp = Math.max(1, ...S.plays); COLOR.plays.hi = Math.log10(mp + 1); COLOR.plays.b = `${n0(mp)} plays`;
+})();
+function colorFn() {
+  const m = COLOR[F.color];
+  if (!m) { const d = css("--dot"); return () => d; }
+  const steps = Array.from({length: 33}, (_, k) => ramp(k / 32)), nd = css("--nodata");
+  return i => { const v = m.g(i); return v == null ? nd : steps[Math.round(32 * Math.max(0, Math.min(1, (v - m.lo) / (m.hi - m.lo || 1))))]; };
+}
+function legend() {
+  const m = COLOR[F.color], parts = [];
+  if (m) parts.push(`<span>${esc(m.a)}<span class="grad" style="background:linear-gradient(90deg,${ramp(0)},${ramp(1)})"></span>${esc(m.b)}</span>`,
+    `<span><span class="sw" style="background:var(--nodata)"></span>${esc(m.none || "unknown")}</span>`);
+  else parts.push(`<span><span class="sw" style="background:var(--dot)"></span>${mask ? "matching songs" : "a song"}</span>`);
+  if (mask) parts.push(`<span><span class="sw" style="background:var(--fade)"></span>other songs</span>`);
+  if (sel >= 0) parts.push(`<span><span class="sw" style="background:var(--sel)"></span>selected</span>`,
+    `<span><span class="sw" style="background:var(--nn)"></span>10 most similar</span>`);
+  parts.push(`<span class="mute">Near = sounds alike. Scroll to zoom, drag to move, double-click to reset.</span>`);
+  $("#legend").innerHTML = parts.join("");
+}
+function songTip(i) {
+  const bits = [S.style[i], S.bpm[i] ? S.bpm[i] + " BPM" : "", S.key[i], S.year[i] || ""].filter(Boolean).join(" · ");
+  return `<b>${esc(S.title[i] || "Untitled")}</b><br>${esc(S.artist[i])}<br><span class="m">${esc(bits)}</span>`;
+}
+
+function select(i, center) {
+  sel = i;
+  if (center) Atlas.centerOn(i);
+  Atlas.draw(); legend();
+  document.querySelectorAll("#songs tbody tr[aria-selected]").forEach(r => r.removeAttribute("aria-selected"));
+  const row = $(`#songs tbody tr[data-i="${i}"]`); if (row) row.setAttribute("aria-selected", "true");
+  const energy = Math.round(100 * S.energy[i]);
+  const radio = `mine radio "${(S.artist[i] + " - " + S.title[i]).replace(/"/g, "")}"`;
+  const yt = "https://www.youtube.com/results?search_query=" + encodeURIComponent(S.artist[i] + " " + S.title[i]);
+  $("#detail").innerHTML = `<div class="song">
+    <h3>${esc(S.title[i] || "Untitled")}</h3>
+    <p class="by">${esc(S.artist[i])}${S.album[i] ? ` · ${esc(S.album[i])}` : ""}${S.year[i] ? ` · ${S.year[i]}` : ""}</p>
+    <dl>
+      <dt>Style</dt><dd><a href="#explore" data-filter="style" data-value="${esc(S.style[i])}">${esc(S.style[i])}</a> <span class="mute">in ${esc(S.parent[i])}</span></dd>
+      <dt>Mood</dt><dd>${esc(MOODS[S.mood[i]] || "no strong mood")}</dd>
+      <dt>Energy</dt><dd><span class="meter" style="display:inline-block;width:90px;vertical-align:1px"><i style="width:${energy}%"></i></span> ${energy}%</dd>
+      <dt>Tempo, key</dt><dd>${S.bpm[i] ? S.bpm[i] + " BPM" : "unknown"}${S.key[i] ? ` · ${S.key[i]} (${CAMELOT[S.key[i]] || ""})` : ""}</dd>
+      <dt>Your rating</dt><dd>${S.rating[i] ? S.rating[i] + " / 10" : '<span class="mute">not rated yet</span>'}</dd>
+      <dt>Plays</dt><dd>${n0(S.plays[i])}</dd>
+      <dt>Length</dt><dd>${mmss(S.dur[i])} · ${esc(S.fmt[i].toUpperCase())}</dd>
+    </dl>
+    <div class="path"><code>${esc(S.path[i])}</code><button class="btn ghost" type="button" data-copy="${esc(S.path[i])}" data-what="the path" aria-label="Copy path">${icon("copy")}</button></div>
+    <div class="acts">
+      <button class="btn" type="button" data-copy="${esc(radio)}" data-what="the radio command">${icon("radio")}Copy radio command</button>
+      <a class="btn" href="${esc(yt)}" target="_blank" rel="noopener noreferrer">${icon("ext")}YouTube</a>
+    </div>
+    <h4>Sounds most like</h4>
+    <ol class="sim">${S.nn[i].map((j, k) => `<li><button type="button" data-song="${j}"><span class="n">${k + 1}</span>
+      <span class="t">${esc(name(j))}</span><span class="s">${esc(S.style[j])}${S.bpm[j] ? " · " + S.bpm[j] + " BPM" : ""}${S.key[j] ? " · " + S.key[j] : ""}</span></button></li>`).join("")}</ol>
+  </div>`;
+}
+function emptyDetail() {
+  $("#detail").innerHTML = `<h2>Pick a song</h2><p class="hint">Click a dot on the map or a row in the table to see the song and the ten that sound most like it.</p>
+    <p class="hint">The map places every song next to the songs that sound like it (EffNet + CLAP audio embeddings). Clusters are sounds, not tags, so a style can sit in several places.</p>`;
+}
+
+function initExplore() {
+  if (!N) { $("#p-explore").innerHTML = `<p class="empty">No analysed songs yet. Run <code>mine update</code>.</p>`; return; }
+  const styles = countBy(S.parent), leaves = countBy(S.style);
+  $("#f-style").innerHTML = `<option value="">any</option><optgroup label="Main styles">${styles.map(([k, v]) => `<option value="${esc(k)}">${esc(k)} (${v})</option>`).join("")}</optgroup>
+    <optgroup label="Styles">${leaves.filter(([k]) => !styles.some(([p]) => p === k)).map(([k, v]) => `<option value="${esc(k)}">${esc(k)} (${v})</option>`).join("")}</optgroup>`;
+  $("#f-mood").innerHTML = `<option value="">any</option>` + countBy(S.mood.map(m => m || "none")).map(([k, v]) => `<option value="${k}">${esc(MOODS[k] || "No strong mood")} (${v})</option>`).join("");
+  $("#f-style").value = F.style; $("#f-mood").value = F.mood;
+  Atlas.init(); emptyDetail();
+  let t;
+  $("#q").addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => { F.q = e.target.value; refresh(); }, 120); });
+  $("#f-style").addEventListener("change", e => { F.style = e.target.value; refresh(); });
+  $("#f-mood").addEventListener("change", e => { F.mood = e.target.value; refresh(); });
+  $("#colorby").addEventListener("change", e => { F.color = e.target.value; Atlas.draw(); legend(); });
+  $("#songs thead").addEventListener("click", e => {
+    const b = e.target.closest("[data-sort]"); if (!b) return;
+    const c = COLS.find(c => c.k === b.dataset.sort);
+    sort.dir = sort.k === c.k ? -sort.dir : (c.n ? -1 : 1); sort.k = c.k; refresh();
+  });
+  $("#songs tbody").addEventListener("click", e => { const r = e.target.closest("tr[data-i]"); if (r) select(+r.dataset.i, true); });
+  $("#more").addEventListener("click", e => { if (e.target.closest("#morebtn")) { limit += 400; renderTable(); } });
+  $("#p-explore").addEventListener("click", e => {
+    const b = e.target.closest(".sim [data-song]"); if (b) { select(+b.dataset.song, true); return; }
+    const f = e.target.closest("#detail [data-filter]"); if (f) { e.preventDefault(); filterTo(f.dataset.filter, f.dataset.value); }
+  });
+  addEventListener("keydown", e => {
+    if (e.key === "/" && !$("#p-explore").hidden && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $("#q").focus(); }
+  });
+  Atlas.resize(); refresh();
+}
+
+// ---------------------------------------------------------------- stats
+// Small SVG builders: thin bars anchored to the baseline, rounded data end, 2px gaps, recessive axes.
+function colPath(x, y, w, h, r) {
+  r = Math.min(r, w / 2, h);
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+}
+function columns(bins, opt = {}) {
+  const W = opt.w || 640, H = opt.h || 200, L = 40, B = 24, T = 8, pw = W - L - 6, ph = H - B - T;
+  const max = Math.max(1, ...bins.map(b => b.v)), step = niceStep(max), top = Math.ceil(max / step) * step;
+  const bw = pw / bins.length, gap = Math.min(2, bw * .25);
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opt.label || "")}">`;
+  for (let v = 0; v <= top; v += step) {
+    const y = T + ph - ph * v / top;
+    s += `<line class="axis" x1="${L}" x2="${W - 6}" y1="${y}" y2="${y}" ${v ? 'stroke-dasharray="2 3"' : ""}/><text x="${L - 6}" y="${y + 4}" text-anchor="end">${n0(v)}</text>`;
+  }
+  bins.forEach((b, k) => {
+    const h = ph * b.v / top, x = L + k * bw + gap / 2;
+    if (b.v) s += `<path class="mk" ${b.fill ? `style="fill:${b.fill}"` : ""} d="${colPath(x, T + ph - h, bw - gap, h, 3)}" data-tip="${esc(b.tip)}"/>`;
+    s += `<rect x="${L + k * bw}" y="${T}" width="${bw}" height="${ph}" fill="transparent" data-tip="${esc(b.tip)}"/>`;
+    if (b.tick) s += `<text x="${L + k * bw + bw / 2}" y="${H - 6}" text-anchor="middle">${esc(b.tick)}</text>`;
+  });
+  return s + "</svg>";
+}
+function niceStep(max) {
+  const raw = max / 4, p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p;
+  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
+}
+function twin(head, rows, num = [1]) {
+  return `<details class="twin"><summary>Show as a table</summary><table><thead><tr>${head.map((h, k) => `<th class="${num.includes(k) ? "num" : ""}">${esc(h)}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map(r => `<tr>${r.map((c, k) => `<td class="${num.includes(k) ? "num" : ""}">${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></details>`;
+}
+function camelotWheel() {
+  const counts = {}; S.key.forEach(k => { if (k) counts[k] = (counts[k] || 0) + 1; });
+  const max = Math.max(1, ...Object.values(counts)), C = 150, rings = {B: [96, 140], A: [50, 94]};
+  let s = `<svg viewBox="0 0 300 300" role="img" aria-label="Songs per key on the Camelot wheel" style="max-width:340px;margin:0 auto">`;
+  const pt = (r, a) => [C + r * Math.sin(a), C - r * Math.cos(a)];
+  for (const ring of ["B", "A"]) {
+    const [r0, r1] = rings[ring];
+    for (let n = 1; n <= 12; n++) {
+      const k = n + ring, v = counts[k] || 0, t = v / max, a0 = ((n % 12) - .5) * Math.PI / 6 + .012, a1 = ((n % 12) + .5) * Math.PI / 6 - .012;
+      const [x0, y0] = pt(r1, a0), [x1, y1] = pt(r1, a1), [x2, y2] = pt(r0, a1), [x3, y3] = pt(r0, a0);
+      const [tx, ty] = pt((r0 + r1) / 2, (n % 12) * Math.PI / 6);
+      const dark = document.documentElement.dataset.theme === "dark" || (document.documentElement.dataset.theme === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+      const ink = (dark ? t < .55 : t > .5) ? (dark ? "#e6e8ea" : "#ffffff") : (dark ? "#17191c" : "#1f2328");
+      s += `<path d="M${x0},${y0}A${r1},${r1} 0 0 1 ${x1},${y1}L${x2},${y2}A${r0},${r0} 0 0 0 ${x3},${y3}Z" fill="${v ? ramp(.08 + .92 * t) : "var(--row)"}"
+        data-tip="<b>${k}</b> · ${esc(CAMELOT[k])}<br>${n0(v)} songs"/><text x="${tx}" y="${ty + 4}" text-anchor="middle" style="fill:${v ? ink : "var(--mute)"};font-size:11px;pointer-events:none">${k}</text>`;
+    }
+  }
+  s += `<text x="${C}" y="${C - 2}" text-anchor="middle" style="font-size:11px">outer: major</text><text x="${C}" y="${C + 12}" text-anchor="middle" style="font-size:11px">inner: minor</text></svg>`;
+  const rows = Object.keys(CAMELOT).sort((a, b) => (counts[b] || 0) - (counts[a] || 0)).map(k => [k, CAMELOT[k], counts[k] || 0]);
+  return s + `<p class="note" style="margin-top:8px">Neighbouring keys mix smoothly; the flow ordering in playlists uses this. Darker = more songs.</p>` + twin(["Key", "Name", "Songs"], rows, [2]);
+}
+
+function drawStats() {
+  const g = $("#statsgrid");
+  if (!N) { g.innerHTML = `<p class="empty">No analysed songs yet.</p>`; return; }
+  // Styles: parents with their leaf styles (a two-level tree).
+  const tree = new Map();
+  for (let i = 0; i < N; i++) {
+    const p = S.parent[i]; if (!tree.has(p)) tree.set(p, new Map());
+    tree.get(p).set(S.style[i], (tree.get(p).get(S.style[i]) || 0) + 1);
+  }
+  const parents = [...tree].map(([p, m]) => [p, [...m].sort((a, b) => b[1] - a[1]), [...m.values()].reduce((a, b) => a + b, 0)]).sort((a, b) => b[2] - a[2]);
+  const pmax = parents[0][2];
+  const treeHtml = parents.map(([p, leaves, v]) => `<li><details><summary><div class="rank"><span class="lab">${esc(p)}</span>
+      <span class="meter" data-tip="<b>${esc(p)}</b><br>${n0(v)} songs · ${pct(v, N)}%"><i style="width:${100 * v / pmax}%"></i></span><span class="v">${n0(v)}</span></div></summary>
+      <ul>${leaves.slice(0, 15).map(([l, c]) => `<li class="rank"><button type="button" data-filter="style" data-value="${esc(l)}" title="Show on the map">${esc(l)}</button>
+        <span class="meter" data-tip="<b>${esc(l)}</b><br>${n0(c)} songs"><i style="width:${100 * c / pmax}%"></i></span><span class="v">${n0(c)}</span></li>`).join("")}${leaves.length > 15
+        ? `<li class="mute" style="font-size:12px;padding:2px 0">and ${leaves.length - 15} more styles with ${n0(leaves.slice(15).reduce((a, x) => a + x[1], 0))} songs; search for one in Explore</li>` : ""}</ul></details></li>`).join("");
+
+  // Tempo.
+  const bpmBins = []; for (let b = 60; b < 200; b += 5) bpmBins.push({lo: b, v: 0});
+  let noBpm = 0;
+  S.bpm.forEach(b => { if (!b) { noBpm++; return; } const k = Math.max(0, Math.min(bpmBins.length - 1, Math.floor((b - 60) / 5))); bpmBins[k].v++; });
+  bpmBins.forEach((b, k) => { b.tip = `<b>${k === 0 ? "under 65" : k === bpmBins.length - 1 ? "195+" : `${b.lo}–${b.lo + 4}`} BPM</b><br>${n0(b.v)} songs`; b.tick = b.lo % 20 === 0 ? String(b.lo) : ""; });
+
+  // Eras.
+  const ys = S.year.filter(y => y > 1900), noYear = N - ys.length;
+  const d0 = ys.length ? Math.floor(Math.min(...ys) / 10) * 10 : 2000, d1 = ys.length ? Math.floor(Math.max(...ys) / 10) * 10 : 2020;
+  const yearBins = [];
+  for (let y = Math.max(d0, d1 - 60); y <= d1 + 9 && y <= new Date().getFullYear(); y += 2) yearBins.push({lo: y, v: 0});
+  ys.forEach(y => { const k = Math.floor((y - yearBins[0].lo) / 2); if (k >= 0 && k < yearBins.length) yearBins[k].v++; else if (k < 0) yearBins[0].v++; });
+  yearBins.forEach((b, k) => { b.tip = `<b>${k === 0 && b.lo > d0 ? "up to " + (b.lo + 1) : b.lo + "–" + (b.lo + 1)}</b><br>${n0(b.v)} songs`; b.tick = b.lo % 10 === 0 ? String(b.lo) : ""; });
+
+  // Ratings and plays.
+  const rBins = Array.from({length: 10}, (_, k) => ({v: 0, tick: String(k + 1)}));
+  let unrated = 0; S.rating.forEach(r => { if (r) rBins[r - 1].v++; else unrated++; });
+  rBins.forEach((b, k) => b.tip = `<b>Rated ${k + 1}</b><br>${n0(b.v)} songs`);
+  const pEdges = [[0, 0, "never"], [1, 2, "1–2"], [3, 9, "3–9"], [10, 24, "10–24"], [25, 49, "25–49"], [50, 1e9, "50+"]];
+  const pBins = pEdges.map(([a, b, l]) => ({v: S.plays.filter(p => p >= a && p <= b).length, tick: l}));
+  pBins.forEach(b => b.tip = `<b>${b.tick === "never" ? "Never played" : b.tick + " plays"}</b><br>${n0(b.v)} songs`);
+
+  // Moods.
+  const moods = countBy(S.mood.map(m => MOODS[m] || "No strong mood"));
+
+  // Storage: formats as one stacked bar (three slots: FLAC, MP3, everything else).
+  const fm = {FLAC: [0, 0], MP3: [0, 0], Other: [0, 0]};
+  D.formats.forEach(f => { const k = f.fmt === "flac" ? "FLAC" : f.fmt === "mp3" ? "MP3" : "Other"; fm[k][0] += f.files; fm[k][1] += f.bytes; });
+  const tot = D.summary.bytes || 1, fcol = {FLAC: "var(--dot)", MP3: "var(--sel)", Other: "var(--nn)"};
+  const fkeys = Object.keys(fm).filter(k => fm[k][0]);
+  const stack = `<div class="stack" role="img" aria-label="Library size by format">${fkeys.map(k => `<i style="flex:${fm[k][1]};background:${fcol[k]}" data-tip="<b>${k}</b><br>${n0(fm[k][0])} files · ${gb(fm[k][1])} · ${pct(fm[k][1], tot)}%"></i>`).join("")}</div>
+    <div class="legend" style="margin:0 0 12px">${fkeys.map(k => `<span><span class="sw" style="background:${fcol[k]}"></span>${k}: ${n0(fm[k][0])} files, ${gb(fm[k][1])} (${pct(fm[k][1], tot)}%)</span>`).join("")}</div>`;
+  const st = D.storage, stHtml = st.measured
+    ? `<p class="note">${n0(st.measured)} FLACs checked by <code>mine storage</code>: what converting each group to MP3 V0 would save.</p>
+       ${st.groups.map(x => `<div class="rank"><span class="lab">${esc(x.group)}</span><span class="meter" data-tip="<b>${esc(x.group)}</b><br>${n0(x.files)} files · saves ${gb(x.saves)}"><i style="width:${100 * x.saves / Math.max(1, ...st.groups.map(y => y.saves))}%"></i></span><span class="v">${gb(x.saves)}</span></div>`).join("")}
+       <p class="note" style="margin-top:8px">${Object.entries(st.verdicts).map(([k, v]) => `${n0(v)} ${esc(k)}`).join(" · ")}. Details in the storage report.</p>`
+    : `<p class="note">Run <code>mine storage</code> to check which FLACs are really lossless and what converting would save.</p>`;
+
+  // Playlists per family.
+  const fam = new Map();
+  D.playlists.forEach(p => { const f = p.auto ? p.family : "Kept / on demand"; const e = fam.get(f) || [0, 0]; e[0]++; e[1] += p.songs; fam.set(f, e); });
+  const famRows = [...fam].sort((a, b) => b[1][0] - a[1][0]);
+  const fmax = Math.max(1, ...famRows.map(r => r[1][0]));
+
+  g.innerHTML = `
+    <section><h2>Styles</h2><p class="note">Main style of each song (MAEST, 519 Discogs styles). Open a row for its styles; click one to see it on the map.</p>
+      <ul class="tree">${treeHtml}</ul></section>
+    <section><h2>Moods</h2><p class="note">Each dot is a song: left to right sad to happy, bottom to top calm to energetic. Click a dot to open the song.</p>
+      <div class="moodmap" id="moodmap"><canvas></canvas>
+        <span class="quad" style="left:0;top:0">sad, intense</span><span class="quad" style="right:0;top:0">happy, energetic</span>
+        <span class="quad" style="left:0;bottom:0">sad, calm</span><span class="quad" style="right:0;bottom:0">happy, calm</span></div>
+      <div style="margin-top:12px">${rankRows(moods, N, "")}</div>
+      <p class="note" style="margin-top:6px">A mood counts when its score is 0.5 or more.</p></section>
+    <section><h2>Tempo</h2><p class="note">Songs per 5 BPM.${noBpm ? ` ${n0(noBpm)} without a tempo.` : ""}</p>
+      <div class="chart">${columns(bpmBins, {label: "Songs per tempo"})}</div>${twin(["BPM", "Songs"], bpmBins.map(b => [b.lo + "–" + (b.lo + 4), b.v]))}</section>
+    <section><h2>Keys</h2><div class="chart">${camelotWheel()}</div></section>
+    <section><h2>Release years</h2><p class="note">Songs per two years, from the year tag.${noYear ? ` ${n0(noYear)} without a year.` : ""}</p>
+      <div class="chart">${columns(yearBins, {label: "Songs per release year"})}</div>${twin(["Years", "Songs"], yearBins.map(b => [b.lo + "–" + (b.lo + 1), b.v]))}</section>
+    <section><h2>Your ratings and listening</h2>
+      <div class="pair"><div><p class="note">RATING tag, 1–10. ${n0(unrated)} songs are not rated yet.</p><div class="chart">${columns(rBins, {w: 330, h: 190, label: "Songs per rating"})}</div></div>
+      <div><p class="note">Plays per song on ListenBrainz.</p><div class="chart">${columns(pBins, {w: 330, h: 190, label: "Songs per play count"})}</div></div></div>
+      ${twin(["Rating", "Songs"], rBins.map((b, k) => [k + 1, b.v]).concat([["not rated", unrated]]))}</section>
+    <section><h2>Storage</h2><p class="note">Library size by format, including FLAC/MP3 twins.</p>${stack}${stHtml}</section>
+    <section><h2>Playlists</h2><p class="note">${D.playlists.length} playlists in the output folder, ${n0(D.auto_entries)} different songs in the automatic ones.</p>
+      ${famRows.map(([f, [c, songs]]) => `<div class="rank"><span class="lab">${esc(f)}</span><span class="meter" data-tip="<b>${esc(f)}</b><br>${c} playlists · ${n0(songs)} entries"><i style="width:${100 * c / fmax}%"></i></span><span class="v">${c}</span></div>`).join("")}</section>`;
+  g.onclick = e => { const f = e.target.closest("[data-filter]"); if (f) { e.preventDefault(); filterTo(f.dataset.filter, f.dataset.value); } };
+  moodMap();
+}
+
+function moodMap() {
+  const wrap = $("#moodmap"), cv = wrap.querySelector("canvas"), c = cv.getContext("2d"), px = new Float32Array(N), py = new Float32Array(N);
+  let hover = -1;
+  const draw = () => {
+    const r = wrap.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+    if (!r.width) return;
+    cv.width = r.width * dpr; cv.height = r.height * dpr; c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const P = 30, w = r.width - 2 * P, h = r.height - 2 * P;
+    c.strokeStyle = css("--line"); c.lineWidth = 1; c.setLineDash([3, 4]);
+    c.beginPath(); c.moveTo(P + w / 2, P); c.lineTo(P + w / 2, P + h); c.moveTo(P, P + h / 2); c.lineTo(P + w, P + h / 2); c.stroke(); c.setLineDash([]);
+    c.fillStyle = css("--dot"); c.globalAlpha = .55;
+    for (let i = 0; i < N; i++) {
+      px[i] = P + w * (S.valence[i] + 1) / 2; py[i] = P + h * (1 - S.energy[i]);
+      c.beginPath(); c.arc(px[i], py[i], 2.2, 0, 6.2832); c.fill();
+    }
+    c.globalAlpha = 1;
+    if (hover >= 0) { c.beginPath(); c.arc(px[hover], py[hover], 6, 0, 6.2832); c.lineWidth = 2; c.strokeStyle = css("--fg"); c.stroke(); }
+  };
+  const near = e => {
+    const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    let b = -1, bd = 64;
+    for (let i = 0; i < N; i++) { const d = (px[i] - mx) ** 2 + (py[i] - my) ** 2; if (d < bd) { bd = d; b = i; } }
+    return b;
+  };
+  cv.onmousemove = e => { const i = near(e); if (i !== hover) { hover = i; draw(); } if (i >= 0) tip(songTip(i) + `<br><span class="m">energy ${Math.round(100 * S.energy[i])}%, ${S.valence[i] >= 0 ? "happy" : "sad"} ${Math.round(50 * Math.abs(S.valence[i]))}%</span>`, e.clientX, e.clientY); else untip(); };
+  cv.onmouseleave = () => { hover = -1; draw(); untip(); };
+  cv.onclick = e => { const i = near(e); if (i >= 0) { show("explore"); select(i, true); } };
+  new ResizeObserver(draw).observe(wrap);
+}
+
+// ---------------------------------------------------------------- reports
+function drawReports() {
+  const el = $("#p-reports"), folder = D.folder ? D.folder.playlists : "";
+  const fileUrl = folder ? "file:///" + folder.replace(/\\/g, "/").replace(/^\/+/, "") : "";
+  const kindName = {report: "Reports", doc: "Docs and settings"};
+  const groups = ["report", "doc"].map(k => {
+    const items = (D.reports || []).filter(r => r.kind === k);
+    return items.length ? `<h2 style="margin-top:${k === "doc" ? 24 : 0}px">${kindName[k]}</h2><ul class="links">${items.map(r =>
+      `<li><a href="${esc(r.href)}">${esc(r.title)}</a><span class="when" title="${esc(day(r.modified))}">${esc(ago(r.modified))}</span></li>`).join("")}</ul>` : "";
+  }).join("");
+  const pl = D.playlists || [];
+  const recs = D.recs && D.recs.top.length ? `<h2 style="margin-top:28px">Top suggestions to get</h2>
+    <p class="note">${n0(D.recs.count)} songs you don't have, from <code>mine recommend</code>. Full list with links in the "Try these" report.</p>
+    <ol style="margin:0;padding-left:22px">${D.recs.top.map(r => `<li style="padding:2px 0">${esc(r.artist)} – ${esc(r.title)} <span class="tag">${esc(r.why)}</span></li>`).join("")}</ol>` : "";
+  el.innerHTML = `<div class="rp">
+    <section>${groups || '<p class="empty">No reports yet.</p>'}${recs}</section>
+    <section><h2>Playlists</h2>
+      <div class="folder">${icon("folder")}<code>${esc(folder)}</code>
+        <button class="btn ghost" type="button" data-copy="${esc(folder)}" data-what="the folder path">${icon("copy")}Copy</button>
+        ${fileUrl ? `<a class="btn ghost" href="${esc(fileUrl)}">${icon("ext")}Open</a>` : ""}</div>
+      <p class="note">Files starting with "~ " are refilled on every build; remove the prefix to keep one as it is. Families and sizes are in settings.toml.</p>
+      <table id="pls"><thead><tr><th>Playlist</th><th>Family</th><th class="num">Songs</th><th>Kind</th><th class="num">Updated</th></tr></thead>
+      <tbody>${pl.map(p => `<tr><td>${esc(p.name.includes(" - ") ? p.name.split(" - ").slice(1).join(" - ") : p.name)}</td><td>${esc(p.auto ? p.family : "")}</td>
+        <td class="num">${n0(p.songs)}</td><td class="mute">${p.auto ? "automatic" : p.group === "ondemand" ? "on demand" : p.group === "crowd" ? "crowd" : "kept"}</td>
+        <td class="num mute">${esc(ago(p.modified))}</td></tr>`).join("")}</tbody></table></section></div>`;
+}
+
+// ---------------------------------------------------------------- start
+let saved = "auto"; try { saved = localStorage.getItem("pm-theme") || "auto"; } catch (e) {}
+document.documentElement.dataset.theme = saved;
+$("#meta").textContent = D.generated ? `Updated ${new Date(D.generated * 1000).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"})}` : "";
+setTheme(saved);
+show(location.hash.slice(1) || "overview");
+</script>
+</body>
+</html>

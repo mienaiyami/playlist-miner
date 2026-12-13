@@ -133,9 +133,13 @@ def measure(con, paths_like: str = "%.flac", workers: int = 0, limit: int = 0) -
     con.commit()
 
 
-def report(workers: int = 0, limit: int = 0) -> None:
-    con = db()
-    measure(con, "%.flac", workers, limit)
+GROUPS = ["safe", "probably fine", "your call", "keep"]
+
+
+def flac_items(con) -> list[dict]:
+    """Every measured FLAC with its verdict, group and the space V0 would save.
+    Empty when `storage` has never run (the table does not exist yet)."""
+    ensure_table(con)
     rows = con.execute(
         "SELECT t.path, t.artist, t.title, t.rating, t.duration, t.sig, COALESCE(l.count, 0) AS plays,"
         " s.rate, s.cutoff, s.cliff, s.verdict, s.err FROM tracks t JOIN spectrum s ON s.track_id = t.id"
@@ -150,14 +154,21 @@ def report(workers: int = 0, limit: int = 0) -> None:
             return "probably fine"
         return "your call"
 
-    items = []
+    out = []
     for r in rows:
         size = int(r["sig"].split(":")[0]) if r["sig"] else 0
         mp3 = int((r["duration"] or 0) * V0_KBPS * 1000 / 8)
-        items.append(dict(group=group(r), path=r["path"], artist=r["artist"], title=r["title"], rating=r["rating"],
-                          plays=r["plays"], rate=r["rate"], cutoff=r["cutoff"], cliff=r["cliff"],
-                          verdict=r["verdict"] or "error", err=r["err"], size=size, saves=max(0, size - mp3)))
-    order = ["safe", "probably fine", "your call", "keep"]
+        out.append(dict(group=group(r), path=r["path"], artist=r["artist"], title=r["title"], rating=r["rating"],
+                        plays=r["plays"], rate=r["rate"], cutoff=r["cutoff"], cliff=r["cliff"],
+                        verdict=r["verdict"] or "error", err=r["err"], size=size, saves=max(0, size - mp3)))
+    return out
+
+
+def report(workers: int = 0, limit: int = 0) -> None:
+    con = db()
+    measure(con, "%.flac", workers, limit)
+    items = flac_items(con)
+    order = GROUPS
     totals = {g: (sum(1 for i in items if i["group"] == g), sum(i["saves"] for i in items if i["group"] == g)) for g in order}
 
     REPORTS.mkdir(parents=True, exist_ok=True)

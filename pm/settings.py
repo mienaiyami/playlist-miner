@@ -22,10 +22,10 @@ DEFAULTS = {
         "tempo": {"enabled": True, "lists": ["workout", "wind down", "focus"]},
         "era": {"enabled": False},
         "you": {"enabled": True},
-        "radio": {"enabled": True, "count": 5, "size": 50},
+        "radio": {"enabled": True, "count": 5, "size": 150},
         "crowd": {"enabled": False, "themes": []},
     },
-    "crowd": {"playlists": 25, "size": 80, "cache_days": 7},
+    "crowd": {"playlists": 25, "size": 150, "cache_days": 7},
     "vibes": {},
 }
 FAMILIES = ["vibe", "crowd", "sound", "style", "mood", "tempo", "era", "you", "radio"]
