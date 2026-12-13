@@ -58,6 +58,9 @@ cd playlist-miner
 ./setup.ps1        # PowerShell;  or:  ./setup.sh
 ```
 
+On Windows, use PowerShell 7 (`pwsh`), or allow local scripts once in Windows
+PowerShell 5.1: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+
 `setup` checks Docker (and an NVIDIA GPU), asks for your music folder and where to
 keep models, writes `config.env`, downloads the Essentia models (~26 MB) and builds
 the Docker image. It is safe to run again.
@@ -85,6 +88,7 @@ Below, `mine` stands for either launcher.
     mine radio "song title"           songs that sound like one song
     mine crowd "rainy day" "city pop" theme playlists from public playlists + your library (--size N)
     mine recommend                    refresh the "try these" list
+    mine storage -b                   which FLACs could become MP3: lossy-source check + your ratings (changes nothing)
     mine stats                        what the database knows
     mine -h                           all commands and options
 

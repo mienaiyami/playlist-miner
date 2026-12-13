@@ -297,6 +297,42 @@ MBIDs are filled by ListenBrainz's bulk name lookup (needs `LB_TOKEN` in
 config.env) or MusicBrainz's ISRC lookup; listener counts come from
 ListenBrainz popularity (top 40-80 entries per run).
 
+## storage: FLAC to MP3 candidates
+
+`storage` reports which FLACs could be converted to MP3 to save space; it never
+changes files (convert with your own tool; `scan` then follows the new file).
+
+For each FLAC, three 20 s slices (at 25, 50 and 75 % of the song) are read and
+their average power spectrum is computed (8192-point FFT, Hann window, smoothed
+over ~100 Hz with edge padding). The **cut-off** is the highest frequency whose
+level is within 60 dB of the music's typical 2-8 kHz level; the **cliff** is how
+far the spectrum drops from just below the cut-off into near-silence just above
+it (0 when there is no near-silence above).
+Lossy encoders remove everything above a fixed frequency, leaving a sharp
+shelf; genuine recordings fade out gradually.
+
+| Verdict | Rule |
+|---|---|
+| lossy | cliff ≥ 25 dB and cut-off ≤ 19.5 kHz (e.g. 128-192 kb/s or V0 sources) |
+| maybe-lossy | cliff ≥ 25 dB and cut-off ≤ 20.8 kHz (typical of 320 kb/s sources) |
+| upsampled | hi-res file (> 48 kHz) with a shelf below 23 kHz: CD content |
+| genuine | anything else, including sharp edges at 21 kHz+ (mastering filters) |
+
+Calibrated on 40 known MP3s and 40 FLACs from a real library: every 320 kb/s
+CBR MP3 was caught (cut-off 20.1-20.3 kHz, cliff 39-69 dB), as were lower
+bitrates; no FLAC was flagged. Modern VBR MP3s that keep content up to the top
+of the band (no low-pass) cannot be detected by any spectrum method, so a FLAC
+made from one reads as genuine: the check has high precision and partial
+recall, which is the safe direction for a label that invites conversion.
+
+Groups, each with the space it would save at V0 (~245 kb/s): **safe** (lossy or
+upsampled: nothing to lose), **probably fine** (genuine, rated 1-5), **your
+call** (unrated, rated 6-7, or maybe-lossy), **keep** (rated 8-10). Results are
+stored per file and only new or changed FLACs are measured again.
+
+Whether you can hear V0/320 at all is personal: an ABX test (e.g. foobar2000's
+ABX Comparator, foo_abx) on a few tracks tells you how much the rest matters.
+
 ## Storage
 
 | Path | Contents |

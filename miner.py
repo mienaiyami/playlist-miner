@@ -55,6 +55,10 @@ def main():
     p.add_argument("--min-rating", type=int, default=6, help="lowest RATING used as a seed (1-10)")
     p.add_argument("--min-plays", type=int, default=3, help="plays that make a song a seed (one-off listens don't)")
 
+    p = sub.add_parser("storage", help="report which FLACs could become MP3 (lossy-source check + ratings); changes nothing")
+    p.add_argument("--workers", type=int, default=0)
+    p.add_argument("--limit", type=int, default=0, help="only measure this many new FLACs (for a quick look)")
+
     sub.add_parser("stats", help="show what the database knows")
 
     a = ap.parse_args()
@@ -83,6 +87,10 @@ def main():
         from pm import recommend
 
         recommend.recommend(a.seeds, a.min_rating, a.min_plays)
+    if a.cmd == "storage":
+        from pm import storage
+
+        storage.report(a.workers, a.limit)
     if a.cmd == "stats":
         build.stats()
 
