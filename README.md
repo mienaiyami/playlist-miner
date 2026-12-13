@@ -45,11 +45,10 @@ also suggests songs you don't own yet. Your music files are only ever read.
 Playlists use relative paths, so they keep working on a phone or another PC
 that syncs the same folder (tested with foobar2000 and Poweramp).
 
-| "Try these" suggestions | Crowd report |
-|---|---|
-| ![Try these page](docs/img/recommendations.png) | ![Crowd report page](docs/img/crowd.png) |
+![Dashboard: sound map of the library with one song and its closest matches](docs/img/dashboard-explore.png)
 
-![Build report: all automatic playlists](docs/img/build.png)
+More in [the screenshots page](docs/screenshots.md): every dashboard tab, the
+"try these", crowd, build and storage reports, and dark mode.
 
 ## Requirements
 
