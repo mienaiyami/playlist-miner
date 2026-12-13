@@ -17,21 +17,19 @@ def main():
     _add = sub.add_parser
     sub.add_parser = lambda *a, **k: _add(*a, parents=[common], **k)
 
-    p = sub.add_parser("update", help="scan + enrich + analyze + deep + build (the usual command)")
-    p.add_argument("--workers", type=int, default=0, help="worker processes for both analysis passes (fewer = less memory)")
+    p = sub.add_parser("update", help="scan + enrich + analyze + build (the usual command)")
+    p.add_argument("--workers", type=int, default=0, help="analysis worker processes (fewer = less memory)")
 
     p = sub.add_parser("scan", help="read tags into the database")
     p.add_argument("--rescan", action="store_true")
 
-    p = sub.add_parser("analyze", help="analyse audio of new songs (resumable)")
-    p.add_argument("--workers", type=int, default=0)
-    p.add_argument("--limit", type=int, default=0)
-    p.add_argument("--retry-failed", action="store_true")
-
-    p = sub.add_parser("deep", help="second analysis pass: CLAP (text search) and MAEST (styles)")
-    p.add_argument("--workers", type=int, default=0)
-    p.add_argument("--threads", type=int, default=0, help="torch threads per worker")
-    p.add_argument("--limit", type=int, default=0)
+    # One pass per song: DSP + EffNet, then CLAP + MAEST from the same read.
+    # "deep" is kept as an alias of "analyze" for older habits.
+    for name in ("analyze", "deep"):
+        p = sub.add_parser(name, help="analyse the audio of new songs: tempo/key, EffNet, CLAP, MAEST (resumable)")
+        p.add_argument("--workers", type=int, default=0, help="worker processes (fewer = less memory)")
+        p.add_argument("--limit", type=int, default=0)
+        p.add_argument("--retry-failed", action="store_true")
 
     sub.add_parser("enrich", help="fetch ListenBrainz play counts and MusicBrainz genre tags")
 
@@ -64,18 +62,14 @@ def main():
         os.environ["MINE_OPEN"] = "1"
     if a.browser:
         os.environ["MINE_BROWSER"] = "1"
-    from pm import analyze, build, crowd, deep, enrich, scan
+    from pm import build, crowd, enrich, pipeline, scan
 
     if a.cmd in ("scan", "update"):
         scan.scan(getattr(a, "rescan", False))
     if a.cmd in ("enrich", "update"):
         enrich.enrich()
-    if a.cmd in ("analyze", "update"):
-        analyze.analyze(a.workers, getattr(a, "limit", 0), getattr(a, "retry_failed", False))
-    if a.cmd == "deep":
-        deep.deep(a.workers, a.threads, a.limit)
-    if a.cmd == "update":
-        deep.deep(a.workers)
+    if a.cmd in ("analyze", "deep", "update"):
+        pipeline.run(a.workers, getattr(a, "limit", 0), getattr(a, "retry_failed", False))
     if a.cmd in ("build", "update"):
         build.build(dry_run=getattr(a, "dry_run", False))
     if a.cmd == "radio":

@@ -8,7 +8,7 @@ there is `.m3u8` files in one output folder.
 music files ──scan──▶ ┌──────────────┐ ──build──▶ automatic playlists
 ListenBrainz ─enrich─▶ │              │ ──radio──▶ "songs like X"
 audio ──────analyze──▶ │  library.db  │ ──find───▶ "songs matching a description"
-audio ─────────deep──▶ └──────────────┘ ──crowd──▶ themed playlists
+                       └──────────────┘ ──crowd──▶ themed playlists
                                 ▲                     ▲
                                 └─ Deezer / ListenBrainz public playlists
 ```
@@ -62,8 +62,19 @@ Playlists outside the output folder are never touched.
 
 ## 3. analyze: listening to the audio
 
-Each song is analysed once (about 2 songs/s, using all CPU cores but two). The middle
-2 minutes are decoded with Essentia and fed to:
+Each song is analysed once, in one pass (`pm/pipeline.py`): worker processes
+read the middle 2 minutes of the file once, at its own sample rate, and
+
+- run the DSP and EffNet models below on it (resampled to 44.1 kHz), and
+- cut the central 30 s from the same audio and prepare the inputs for CLAP
+  and MAEST (section 4), which one process runs, on the GPU when available.
+
+Songs only do the parts they still need (each part has its own version number,
+so a model change re-runs only its part). Before the merge these were two
+passes that each read the file; the single read measured 1.57x faster on 120
+songs (121 s -> 77 s) and 22 % faster on 10 songs, with identical results.
+
+First part, on the CPU:
 
 | Output | How |
 |---|---|
@@ -83,13 +94,12 @@ Analysis can be stopped at any time; finished songs are saved every 25.
 Files that cannot be decoded are recorded as failed and skipped next time
 (`analyze --retry-failed` tries them again).
 
-## 4. deep: larger models
+## 4. The larger models (part of analyze)
 
-A second pass, also once per song, with two Hugging Face models on PyTorch.
-Both look at the middle 30 s. On the CPU, 7 processes x 2 threads each decode
-and run the models. With `mine gpu ...`, CPU workers decode audio and prepare
-model inputs while one process runs both models on the GPU (models ~8x faster;
-overall speed is then limited by reading files, see below).
+Two Hugging Face models on PyTorch, on the central 30 s of the audio read in
+step 3. Workers prepare their inputs on the CPU; one process runs both models,
+on the GPU when available (models ~8x faster than on the CPU) or else on the
+CPU with half the cores. Overall speed is limited by reading files (see below).
 
 | Model | Output |
 |---|---|
@@ -137,14 +147,14 @@ All generators work on the analysed songs (one copy per song).
 **Similarity** everywhere (clusters, radio, flow order, hidden gems, crowd
 expansion) uses the EffNet and CLAP embeddings together, weighted equally:
 EffNet captures timbre and production, CLAP broader character. **Style scores**
-come from MAEST once every song has been through `deep`, otherwise from EffNet.
+come from MAEST once every song has MAEST scores, otherwise from EffNet.
 
 | Prefix | Method |
 |---|---|
 | **Sound** | k-means on the embeddings, about one cluster per 110 songs; clusters under 8 songs join their nearest neighbour. Every song is in exactly one, so the whole library is covered. Named after the cluster's top two styles, plus a mood when the cluster stands out for it. Clusters are stable: each build starts from the previous build's centroids (stored in the database), new songs join the nearest group, a group keeps its name while its centre stays close (cosine ≥ 0.9), and new groups appear only as the library grows. |
 | **Style** | songs whose top-3 Discogs styles include the style with score ≥ 0.15, plus songs whose MusicBrainz tags name the style. Styles sharing a name under different parents are merged. K-pop is over-predicted by the model, so it needs tag support. Kept when ≥ 15 songs; the 35 largest. |
 | **Mood** | songs above both 0.6 and the library's 88th percentile for that mood |
-| **Vibe** | one per line of `vibes.txt` (`Name | description`): songs whose CLAP match to the description is at least 1.8 standard deviations above the library average, up to 80, at most 4 per artist. Before `deep` has run, MTG-Jamendo theme labels are used instead. |
+| **Vibe** | one per line of `vibes.txt` (`Name | description`): songs whose CLAP match to the description is at least 1.8 standard deviations above the library average, up to 80, at most 4 per artist. Until songs have CLAP embeddings, MTG-Jamendo theme labels are used instead. |
 | **Tempo** | Workout: highest combined danceability, party, aggression, engagement and loudness, at 115–180 BPM. Wind Down: relaxed + acoustic, low energy. Focus: instrumental, calm. |
 | **Era** | decade from the date tag |
 | **You** | On Repeat: played 3+ times. Hidden Gems: never-played songs closest to the play-weighted average embedding of what you play. Forgotten Favourites: played 4+ times, not in the last 45 days. |

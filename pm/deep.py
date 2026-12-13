@@ -1,4 +1,4 @@
-"""Second analysis pass with larger Hugging Face models (PyTorch; GPU when available).
+"""The larger models (Hugging Face, PyTorch; GPU when available), used by pipeline.py.
 
 - CLAP (laion/larger_clap_general): maps audio and text into one space, so a
   description like "sad piano ballad" can be matched against songs. Its audio
@@ -8,30 +8,21 @@
 - MAEST (mtg-upf/discogs-maest-30s-pw-129e-519l): a transformer trained on
   Discogs; scores 519 styles and is more accurate than EffNet's 400.
 
-Both look at the middle 30 seconds. On CPU, several worker processes each
-decode and run the models. With a GPU (`mine gpu ...`), workers decode and prepare
-model inputs and one process runs the models on the GPU. Results are stored next to the first
-pass's in `features`; songs are processed once. The MAEST input is computed
-here with transformers' audio utilities instead of running the repo's custom
-feature-extractor code.
+Both look at the middle 30 seconds. Model inputs are prepared on the CPU
+(`features`) and the models run separately (`embed` / `styles`), so worker
+processes can prepare while one process runs the models. The MAEST input is
+computed here with transformers' audio utilities instead of running the repo's
+custom feature-extractor code.
 """
 
 from __future__ import annotations
 
-import os
-import time
-from multiprocessing import Pool
-
 import numpy as np
-
-from .audio import load_segment
-from .common import LIBRARY, db, kv_set
 
 DEEP_VERSION = 2  # 2: audio at its own level (1 was +6 dB and clipped)
 CLAP_ID = "laion/larger_clap_general"
 MAEST_ID = "mtg-upf/discogs-maest-30s-pw-129e-519l"
 SEGMENT = 30.0
-_W = None  # per-worker models
 
 
 def ensure_columns(con) -> None:
@@ -114,22 +105,6 @@ def _quiet_essentia():
     return es
 
 
-def prepare(job):
-    """Decode the middle 30 s and compute both models' inputs (all CPU work).
-    Returns (job, clap input, maest input, error). Runs in the worker processes."""
-    es, clap, maest = _W[0], _W[1], _W[2]
-    tid, rel, duration = job
-    try:
-        start = max(0.0, (duration or 0) / 2 - SEGMENT / 2)
-        a48 = load_segment(str(LIBRARY / rel), start, SEGMENT, 48000)
-        if len(a48) < 48000:
-            raise ValueError("audio too short")
-        a16 = es.Resample(inputSampleRate=48000, outputSampleRate=16000)(a48)
-        return job, clap.features(a48), maest.features(a16), None
-    except Exception as e:
-        return job, None, None, f"{type(e).__name__}: {e}"[:300]
-
-
 def infer(clap: Clap, maest: Maest, prepared) -> dict:
     job, cx, mx, err = prepared
     res = {"track_id": job[0], "deep_version": DEEP_VERSION, "clap": None, "maest": None, "deep_err": err}
@@ -143,27 +118,6 @@ def infer(clap: Clap, maest: Maest, prepared) -> dict:
         # Left without a version so the next run tries again (e.g. a file moved mid-run).
         res["deep_version"] = None
     return res
-
-
-def _init_preparer():
-    global _W
-    import torch
-
-    torch.set_num_threads(1)
-    _W = (_quiet_essentia(), Clap(model=False), Maest(model=False))
-
-
-def _init_cpu(threads: int):
-    global _W
-    import torch
-
-    es = _quiet_essentia()
-    torch.set_num_threads(threads)
-    _W = (es, Clap(), Maest())
-
-
-def _prepare_and_infer(job):
-    return infer(_W[1], _W[2], prepare(job))
 
 
 def gpu_device() -> str | None:
@@ -181,47 +135,3 @@ def gpu_device() -> str | None:
     return None
 
 
-def deep(workers: int = 0, threads: int = 0, limit: int = 0) -> None:
-    con = db()
-    ensure_columns(con)
-    jobs = [tuple(r) for r in con.execute(
-        "SELECT t.id, t.path, t.duration FROM tracks t JOIN features f ON f.track_id = t.id"
-        " WHERE f.ok = 1 AND (f.deep_version IS NULL OR f.deep_version < ?) ORDER BY t.id", (DEEP_VERSION,))]
-    if limit:
-        jobs = jobs[:limit]
-    if not jobs:
-        print("deep: everything is up to date")
-        return
-    cpus = os.cpu_count() or 4
-    device = gpu_device()
-    if device:
-        # Workers decode and prepare model inputs; the models run once, on the GPU, here.
-        workers = workers or max(1, cpus - 2)
-        print(f"deep: {len(jobs)} songs on the GPU, {workers} CPU workers preparing audio (safe to stop; it resumes)")
-        pool = Pool(workers, initializer=_init_preparer)  # started before CUDA is touched
-        clap, maest = Clap(device), Maest(device)
-        results = (infer(clap, maest, d) for d in pool.imap_unordered(prepare, jobs, chunksize=2))
-    else:
-        # Several small workers beat a few big ones here (measured: 7x2 threads ~0.8 songs/s on 16 cores).
-        threads = threads or 2
-        workers = workers or max(1, (cpus - 2) // threads)
-        print(f"deep: {len(jobs)} songs on the CPU, {workers} workers x {threads} threads (safe to stop; it resumes)")
-        pool = Pool(workers, initializer=_init_cpu, initargs=(threads,))
-        results = pool.imap_unordered(_prepare_and_infer, jobs, chunksize=1)
-    t0, done, failed = time.time(), 0, 0
-    with pool:
-        for res in results:
-            con.execute("UPDATE features SET clap = :clap, maest = :maest, deep_version = :deep_version,"
-                        " deep_err = :deep_err WHERE track_id = :track_id", res)
-            done += 1
-            failed += res["deep_err"] is not None
-            if done % 25 == 0 or done == len(jobs):
-                con.commit()
-                rate = done / (time.time() - t0)
-                print(f"  {done}/{len(jobs)}  {rate:.1f} songs/s  ~{(len(jobs) - done) / rate / 60:.0f} min left  ({failed} failed)")
-    if not con.execute("SELECT 1 FROM kv WHERE key = 'maest_styles'").fetchone():
-        from transformers import AutoConfig
-
-        cfg = AutoConfig.from_pretrained(MAEST_ID)
-        kv_set(con, "maest_styles", [cfg.id2label[i] for i in range(len(cfg.id2label))])
-    con.commit()

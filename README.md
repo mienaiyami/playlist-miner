@@ -80,7 +80,7 @@ Below, `mine` stands for either launcher.
 
 ## Commands
 
-    mine update                       scan + enrich + analyze + deep + build: the usual command
+    mine update                       scan + enrich + analyze + build: the usual command
     mine find "sad piano at night" "warm bossa nova"   playlists matching descriptions (offline)
     mine radio "song title"           songs that sound like one song
     mine crowd "rainy day" "city pop" theme playlists from public playlists + your library (--size N)
@@ -93,7 +93,7 @@ Below, `mine` stands for either launcher.
 - **`cpu`** before a command skips the GPU, e.g. `mine cpu update` (starts ~10 s
   faster; the models run ~8x slower).
 - The steps of `update` also run alone: `scan`, `enrich`, `analyze`
-  (`--retry-failed`, `--workers N`), `deep` (`--workers N --threads N`), `build`
+  (`--retry-failed`, `--workers N`), `build`
   (`--dry-run`). Fewer `--workers` use less memory.
 - Vibe playlists are defined in `vibes.txt`, one `Name | description` per line.
   Edit it and run `mine build`.
@@ -146,15 +146,16 @@ offline).
    2 s) and keep their analysis.
 2. **enrich**: ListenBrainz play counts (optional) and MusicBrainz community genre
    tags.
-3. **analyze** (once per song, CPU): the middle 2 minutes are decoded.
-   [Essentia](https://essentia.upf.edu/) DSP gives tempo, key and loudness.
-   **Discogs-EffNet** (ONNX) turns 3-second mel-spectrogram patches into a
-   1280-d sound embedding plus 400 style scores; small heads on that embedding
-   give moods, danceability, voice/instrumental and mood/theme tags.
-4. **deep** (once per song, GPU when available): the middle 30 s go through
-   **CLAP** (`laion/larger_clap_general`), which embeds audio and text in one
-   space so a description can be compared with songs, and **MAEST**, a
-   Discogs-trained audio transformer, for 519 finer styles.
+3. **analyze** (once per song; one read of the middle 2 minutes feeds all models):
+   - [Essentia](https://essentia.upf.edu/) DSP (CPU) gives tempo, key and loudness.
+   - **Discogs-EffNet** (ONNX, CPU) turns 3-second mel-spectrogram patches into a
+     1280-d sound embedding plus 400 style scores; small heads on that embedding
+     give moods, danceability, voice/instrumental and mood/theme tags.
+   - From the central 30 s of the same audio (GPU when available): **CLAP**
+     (`laion/larger_clap_general`), which embeds audio and text in one space so
+     a description can be compared with songs, and **MAEST**, a Discogs-trained
+     audio transformer, for 519 finer styles.
+4. *(merged into analyze: there used to be a separate pass for CLAP/MAEST)*
 5. **build**: similarity combines the EffNet and CLAP embeddings. k-means
    (seeded with the previous build, so groups stay stable) gives the Sound
    groups; MAEST + MusicBrainz tags give Style; the mood heads give Mood and

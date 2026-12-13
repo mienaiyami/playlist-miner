@@ -29,17 +29,22 @@ def _resample(x: np.ndarray, sr_in: int, sr_out: int) -> np.ndarray:
     return _resamplers[key](x)
 
 
-def load_segment(path: str, start: float, length: float, sr: int) -> np.ndarray:
-    """`length` seconds from `start` (seconds), mono, float32, at `sr` Hz."""
+def resample(x: np.ndarray, sr_in: int, sr_out: int) -> np.ndarray:
+    return _resample(np.ascontiguousarray(x, dtype=np.float32), sr_in, sr_out)
+
+
+def load_native(path: str, start: float, length: float) -> tuple[np.ndarray, int]:
+    """`length` seconds from `start` at the file's own sample rate: (mono
+    float32, rate). One read feeds models that need different rates. The Essentia fallback
+    (formats soundfile can't seek) decodes at 48 kHz."""
     try:
         import soundfile as sf
 
         with sf.SoundFile(path) as f:
             f.seek(min(int(start * f.samplerate), max(0, f.frames - 1)))
             x = f.read(int(length * f.samplerate), dtype="float32", always_2d=True)
-            x = np.ascontiguousarray(x.mean(axis=1), dtype=np.float32)
-            return _resample(x, f.samplerate, sr)
+            return np.ascontiguousarray(x.mean(axis=1), dtype=np.float32), f.samplerate
     except Exception:
         import essentia.standard as es
 
-        return es.EasyLoader(filename=path, sampleRate=sr, startTime=start, endTime=start + length, replayGain=-6.0)()
+        return es.EasyLoader(filename=path, sampleRate=48000, startTime=start, endTime=start + length, replayGain=-6.0)(), 48000
