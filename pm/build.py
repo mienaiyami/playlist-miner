@@ -381,17 +381,19 @@ class Playlist:
     bonus: dict | None = None  # {(song, song): count} pairs that go well together
 
 
-def gen_sound(lib: Lib) -> list[Playlist]:
+def gen_sound(lib: Lib, cfg: dict, max_songs: int) -> list[Playlist]:
     """Cluster every song by sound, so the whole library is covered.
 
-    Starts from the previous build's clusters (kept in the database) so groups
-    and their names stay stable; new songs join the nearest group, and a new
-    group appears only as the library grows (about one per 110 songs).
+    `groups` clusters (settings.toml). Starts from the previous build's clusters
+    (kept in the database) when their number matches, so groups and names stay
+    stable; new songs join the nearest group. Each playlist keeps the songs most
+    typical of its group (outliers more than 1 standard deviation below the
+    group's mean similarity are left out), at most max_songs.
     """
     prev = kv_get(db(), "sound_clusters", None)
     prev_items = prev["items"] if prev and prev.get("dim") == lib.E.shape[1] else []
-    k = max(6, round(lib.n / 110), len(prev_items))
-    if prev_items:
+    k = max(2, int(cfg["groups"]))
+    if len(prev_items) == k:
         init = np.array([it["c"] for it in prev_items], dtype=np.float32)
         lab, _ = kmeans_from(lib.E, init, k)
     else:
@@ -425,12 +427,20 @@ def gen_sound(lib: Lib) -> list[Playlist]:
                 name += f" - {top_artists(lib, idx, 1)[0] if top_artists(lib, idx, 1) else len(names)}"
         names[name] += 1
         state.append({"name": name, "c": [round(float(x), 4) for x in centre]})
-        out.append(Playlist(name, idx, note=", ".join(top_artists(lib, idx, 3))))
+        sim = lib.E[idx] @ (centre / (np.linalg.norm(centre) + 1e-9))
+        floor = sim.mean() - sim.std()
+        typical = [idx[j] for j in np.argsort(-sim) if sim[j] >= floor]
+        out.append(Playlist(name, cap_artists(lib, typical, 8)[:max_songs], note=", ".join(top_artists(lib, idx, 3))))
     lib.sound_state = {"dim": int(lib.E.shape[1]), "items": state}
     return out
 
 
-def gen_styles(lib: Lib, max_lists: int = 35, min_size: int = 15) -> list[Playlist]:
+def gen_styles(lib: Lib, cfg: dict, max_songs: int) -> list[Playlist]:
+    """Discogs styles (MAEST, else EffNet) with MusicBrainz tags as a second opinion.
+    A song counts when the style is in its top 3 with score >= 0.15 (or its tags
+    name the style). Biggest styles first, leaving out umbrella styles covering
+    more than max_share of the library (the Sound groups cover those), labels in
+    `skip`, and styles that mostly repeat a bigger one (max_overlap)."""
     by_leaf = defaultdict(list)  # styles sharing a leaf name under different parents are merged
     for s, name in enumerate(lib.styles):
         by_leaf[leaf(name)].append(s)
@@ -446,24 +456,48 @@ def gen_styles(lib: Lib, max_lists: int = 35, min_size: int = 15) -> list[Playli
             sel = set(np.where(np.isin(top3, cols).any(1) & (score >= 0.15))[0].tolist())
             # MusicBrainz tags agree with the style: include even if the audio model was less sure.
             sel |= tagged
-        if len(sel) >= min_size:
+        if lf in cfg["skip"] or len(sel) > cfg["max_share"] * lib.n:
+            continue
+        if len(sel) >= cfg["min_songs"]:
             members[lf] = sorted(sel, key=lambda i: -score[i])
-    chosen = sorted(members, key=lambda lf: -len(members[lf]))[:max_lists]
-    return [Playlist(f"Style - {lf}", cap_artists(lib, members[lf], 8)[:300]) for lf in chosen]
-
-
-def gen_moods(lib: Lib) -> list[Playlist]:
-    out = []
-    for col, name in MOODS.items():
-        v = np.nan_to_num(lib.f[col])
-        thr = max(0.6, float(np.quantile(v, 0.88)))
-        idx = cap_artists(lib, np.argsort(-v)[: int((v >= thr).sum())], 6)[:200]
-        if len(idx) >= 15:
-            out.append(Playlist(f"Mood - {name}", idx))
+    out, kept = [], []
+    for lf in sorted(members, key=lambda lf: -len(members[lf])):
+        if len(out) >= cfg["max"]:
+            break
+        s = set(members[lf])
+        if any(len(s & k) / min(len(s), len(k)) >= cfg["max_overlap"] for k in kept):
+            continue
+        kept.append(s)
+        out.append(Playlist(f"Style - {lf}", cap_artists(lib, members[lf], 8)[:max_songs]))
     return out
 
 
-VIBES_FILE = Path(__file__).resolve().parents[1] / "vibes.txt"
+def energy_score(lib: Lib) -> np.ndarray:
+    f = lib.f
+    return zscore(zscore(f["danceable"]) + zscore(f["party"]) + zscore(f["aggressive"])
+                  + zscore(f["engagement"]) + zscore(f["loudness"]))
+
+
+def gen_moods(lib: Lib, cfg: dict, max_songs: int) -> list[Playlist]:
+    """Songs above both 0.6 and the library's 88th percentile for a mood
+    (energetic: combined energy z-score >= 1), strongest first."""
+    out = []
+    for mood in cfg["moods"]:
+        if mood == "energetic":
+            v = energy_score(lib)
+            n_ok = int((v >= 1.0).sum())
+        elif mood in MOODS:
+            v = np.nan_to_num(lib.f[mood])
+            n_ok = int((v >= max(0.6, float(np.quantile(v, 0.88)))).sum())
+        else:
+            print(f"build: unknown mood '{mood}' in settings.toml (skipped)")
+            continue
+        idx = cap_artists(lib, np.argsort(-v)[:n_ok], 6)[:max_songs]
+        if len(idx) >= 15:
+            out.append(Playlist(f"Mood - {mood.title()}", idx))
+    return out
+
+
 _clap = None
 
 
@@ -483,18 +517,16 @@ def text_scores(lib: Lib, query: str) -> np.ndarray:
     return zscore(s)
 
 
-def gen_vibes(lib: Lib) -> list[Playlist]:
-    """One playlist per line of vibes.txt ("Name | description"), matched by CLAP."""
-    if lib.C is None or not VIBES_FILE.exists():
+def gen_vibes(lib: Lib, cfg: dict, max_songs: int, vibes: dict) -> list[Playlist]:
+    """One playlist per entry in settings.toml [vibes] ("Name" = "description"),
+    matched by CLAP; songs at least `threshold` standard deviations above average."""
+    if lib.C is None:
         return gen_themes(lib)
     out = []
-    for line in VIBES_FILE.read_text("utf-8").splitlines():
-        if "|" not in line or line.lstrip().startswith("#"):
-            continue
-        name, prompt = (x.strip() for x in line.split("|", 1))
+    for name, prompt in vibes.items():
         z = text_scores(lib, prompt)
-        idx = cap_artists(lib, [i for i in np.argsort(-z) if z[i] >= 1.8], 4)[:80]
-        if len(idx) >= 15:
+        idx = cap_artists(lib, [i for i in np.argsort(-z) if z[i] >= cfg["threshold"]], 4)[:max_songs]
+        if len(idx) >= cfg["min_songs"]:
             out.append(Playlist(f"Vibe - {name}", idx))
     return out
 
@@ -513,28 +545,47 @@ def gen_themes(lib: Lib, max_lists: int = 16) -> list[Playlist]:
     return [Playlist(f"Vibe - {label.title()}", idx) for _, label, idx in cands[:max_lists]]
 
 
-def gen_tempo(lib: Lib) -> list[Playlist]:
+def gen_tempo(lib: Lib, cfg: dict, max_songs: int) -> list[Playlist]:
+    """workout: high energy at 115-180 BPM (half/double aware); wind down: relaxed
+    and acoustic, low energy; focus: instrumental and calm. Each keeps songs whose
+    combined score is at least 1 standard deviation above the library's."""
     f = lib.f
     bpm = np.nan_to_num(f["bpm"], nan=100)
     beat = np.where(bpm < 90, bpm * 2, bpm)
-    energy = zscore(f["danceable"]) + zscore(f["party"]) + zscore(f["aggressive"]) + zscore(f["engagement"]) + zscore(f["loudness"])
-    workout = [i for i in np.argsort(-energy) if 115 <= beat[i] <= 180]
-    calm = np.argsort(-(zscore(f["relaxed"]) + zscore(f["acoustic"]) - 0.5 * energy))
-    focus_score = 2 * zscore(f["instrumental"]) - zscore(f["aggressive"]) - 0.5 * zscore(f["sad"])
-    focus = [i for i in np.argsort(-focus_score) if f["instrumental"][i] >= 0.6]
-    return [
-        Playlist("Tempo - Workout", cap_artists(lib, workout, 4)[:120]),
-        Playlist("Tempo - Wind Down", cap_artists(lib, calm, 4)[:120]),
-        Playlist("Tempo - Focus", cap_artists(lib, focus, 5)[:150]),
-    ]
+    energy = energy_score(lib)
+    calm = zscore(zscore(f["relaxed"]) + zscore(f["acoustic"]) - 0.5 * energy)
+    focus = zscore(2 * zscore(f["instrumental"]) - zscore(f["aggressive"]) - 0.5 * zscore(f["sad"]))
+    lists = {
+        "workout": [i for i in np.argsort(-energy) if energy[i] >= 1.0 and 115 <= beat[i] <= 180],
+        "wind down": [i for i in np.argsort(-calm) if calm[i] >= 1.0],
+        "focus": [i for i in np.argsort(-focus) if focus[i] >= 1.0 and f["instrumental"][i] >= 0.6],
+    }
+    out = []
+    for name in cfg["lists"]:
+        if name not in lists:
+            print(f"build: unknown tempo list '{name}' in settings.toml (skipped)")
+            continue
+        idx = cap_artists(lib, lists[name], 4)[:max_songs]
+        if len(idx) >= 15:
+            out.append(Playlist(f"Tempo - {name.title()}", idx))
+    return out
 
 
-def gen_eras(lib: Lib) -> list[Playlist]:
+def gen_eras(lib: Lib, cfg: dict, max_songs: int) -> list[Playlist]:
+    """One per decade (date tag) with 15+ songs; the songs most typical of the
+    decade's sound come first."""
     dec = defaultdict(list)
     for i, y in enumerate(lib.year):
         if y and 1900 < y < 2100:
             dec[y // 10 * 10].append(i)
-    return [Playlist(f"Era - {d}s", idx) for d, idx in sorted(dec.items()) if len(idx) >= 15]
+    out = []
+    for d, idx in sorted(dec.items()):
+        if len(idx) < 15:
+            continue
+        centre = lib.E[idx].mean(0)
+        idx = sorted(idx, key=lambda i: -float(lib.E[i] @ centre))
+        out.append(Playlist(f"Era - {d}s", cap_artists(lib, idx, 6)[:max_songs]))
+    return out
 
 
 def radio(lib: Lib, seed: int, size: int, per_artist: int = 3) -> list[int]:
@@ -545,33 +596,46 @@ def radio(lib: Lib, seed: int, size: int, per_artist: int = 3) -> list[int]:
     return [seed] + cap_artists(lib, order, per_artist)[: size - 1]
 
 
-def gen_you(lib: Lib, radios: int = 5) -> list[Playlist]:
+def gen_you(lib: Lib, cfg: dict, max_songs: int) -> list[Playlist]:
+    """On repeat (played 3+ times), hidden gems (unplayed songs whose sound is at
+    least 1 standard deviation closer than average to what you play) and
+    forgotten favourites (played 4+ times, not in the last 45 days)."""
     if lib.plays is None or lib.plays.sum() == 0:
         return []
     out = []
     played = np.where(lib.plays > 0)[0]
     repeat = [int(i) for i in np.argsort(-lib.plays) if lib.plays[i] >= 3]
     if len(repeat) >= 10:
-        out.append(Playlist("You - On Repeat", repeat[:100]))
-    # Owned but never scrobbled songs that sit closest to what you play most.
+        out.append(Playlist("You - On Repeat", repeat[:max_songs]))
     w = np.log1p(lib.plays[played])
     taste = (lib.E[played] * w[:, None]).sum(0)
     taste /= np.linalg.norm(taste)
     unplayed = np.where(lib.plays == 0)[0]
-    gems = unplayed[np.argsort(-(lib.E[unplayed] @ taste))]
-    out.append(Playlist("You - Hidden Gems", cap_artists(lib, gems, 3)[:100]))
+    if len(unplayed):
+        sim = zscore(lib.E[unplayed] @ taste)
+        gems = [int(unplayed[j]) for j in np.argsort(-sim) if sim[j] >= 1.0]
+        if len(gems) >= 15:
+            out.append(Playlist("You - Hidden Gems", cap_artists(lib, gems, 3)[:max_songs]))
     cutoff = time.time() - 45 * 86400
     forgotten = [int(i) for i in np.argsort(-lib.plays) if lib.plays[i] >= 4 and lib.last[i] < cutoff]
     if len(forgotten) >= 10:
-        out.append(Playlist("You - Forgotten Favourites", forgotten[:100]))
-    used = set()
+        out.append(Playlist("You - Forgotten Favourites", forgotten[:max_songs]))
+    return out
+
+
+def gen_radio(lib: Lib, cfg: dict, max_songs: int) -> list[Playlist]:
+    """Songs that sound like each of your `count` most played songs (one per artist)."""
+    if lib.plays is None or lib.plays.sum() == 0:
+        return []
+    out, used = [], set()
     for i in np.argsort(-lib.plays):
-        if len(used) >= radios or lib.plays[i] < 2:
+        if len(used) >= cfg["count"] or lib.plays[i] < 2:
             break
         if lib.akey(i) in used:
             continue
         used.add(lib.akey(i))
-        out.append(Playlist(f"Radio - {lib.artist[i]} - {lib.title[i]}", radio(lib, int(i), 50), start=int(i)))
+        out.append(Playlist(f"Radio - {lib.artist[i]} - {lib.title[i]}",
+                            radio(lib, int(i), min(cfg["size"], max_songs)), start=int(i)))
     return out
 
 
@@ -647,35 +711,81 @@ def relink(moves: dict[str, str]) -> None:
         print(f"relink: {fixed} moved entries updated, {dropped} entries for deleted files removed")
 
 
-def build(dry_run: bool = False) -> None:
+def build(dry_run: bool = False, only: list[str] | None = None) -> None:
+    """Build the automatic playlists enabled in settings.toml.
+
+    only: build just these families, enabled or not, once: files without the
+    "~ " prefix that are never refilled (on demand). Otherwise the enabled
+    families are built as "~ " files, replacing the previous build's.
+    """
+    from . import settings as S
+    from .crowd import for_build as crowd_for_build  # local: crowd.py imports from this module
+
+    cfg = S.load()
+    b = cfg["build"]
+    if only:
+        bad = [f for f in only if f not in S.FAMILIES]
+        if bad:
+            print(f"build: unknown family {', '.join(bad)}; choose from {', '.join(S.FAMILIES)}")
+            return
     lib = load()
     if lib.n < 50:
         print("build: not enough analysed songs yet; run `mine analyze` first")
         return
-    gens = [gen_sound, gen_styles, gen_moods, gen_vibes, gen_tempo, gen_eras, gen_you]
-    playlists = [pl for g in gens for pl in g(lib)]
+    max_songs = int(b["max_songs"])
+    gens = {
+        "vibe": lambda: gen_vibes(lib, b["vibe"], max_songs, cfg["vibes"]),
+        "crowd": lambda: crowd_for_build(lib, b["crowd"]["themes"], max_songs),
+        "sound": lambda: gen_sound(lib, b["sound"], max_songs),
+        "style": lambda: gen_styles(lib, b["style"], max_songs),
+        "mood": lambda: gen_moods(lib, b["mood"], max_songs),
+        "tempo": lambda: gen_tempo(lib, b["tempo"], max_songs),
+        "era": lambda: gen_eras(lib, b["era"], max_songs),
+        "you": lambda: gen_you(lib, b["you"], max_songs),
+        "radio": lambda: gen_radio(lib, b["radio"], max_songs),
+    }
+    families = only or [f for f in S.FAMILIES if b[f]["enabled"]]
+    playlists, skipped, kept_sets = [], [], []
+    for fam in families:  # vibes first: your own lists are never skipped for an automatic one
+        for pl in gens[fam]():
+            s = set(pl.idx)
+            dup = next((k for k, ks in kept_sets if len(s & ks) / max(1, min(len(s), len(ks))) >= b["skip_overlap"]), None)
+            if dup and fam != "vibe":
+                skipped.append(f"{pl.name} (mostly the same songs as {dup})")
+                continue
+            kept_sets.append((pl.name, s))
+            playlists.append(pl)
     covered, report, files = set(), [], []
+    auto = not only
     for pl in playlists:
         covered |= set(pl.idx)
         report.append(f"{len(pl.idx):4}  {pl.name}" + (f"   [{pl.note}]" if pl.note else ""))
         if not dry_run:
-            files.append(write_playlist(lib, pl, auto=True))
+            files.append(write_playlist(lib, pl, auto=auto))
+    if skipped:
+        report += ["", "Skipped (overlap with an earlier playlist):"] + [f"      {x}" for x in skipped]
     if not dry_run:
-        record("build", files, replace=True)
-        if getattr(lib, "sound_state", None):
-            con = db()
-            kv_set(con, "sound_clusters", lib.sound_state)
-            con.commit()
+        if auto:
+            record("build", files, replace=True)
+            if getattr(lib, "sound_state", None):
+                con = db()
+                kv_set(con, "sound_clusters", lib.sound_state)
+                con.commit()
+        else:
+            record("ondemand", files, replace=False)
         REPORTS.mkdir(parents=True, exist_ok=True)
         (REPORTS / "build.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
     print("\n".join(report))
-    print(f"\nbuild: {len(playlists)} playlists, {len(covered)}/{lib.n} songs covered" + ("" if dry_run else f" -> {host(OUT)}"))
+    what = f"{', '.join(families)} (on demand, not refilled)" if only else f"{', '.join(families)}"
+    print(f"\nbuild: {len(playlists)} playlists from {what}, {len(covered)}/{lib.n} songs covered"
+          + ("" if dry_run else f" -> {host(OUT)}"))
     if not dry_run:
         from .html import Table, write_page
 
         page = write_page(REPORTS / "build.html", "Playlists", [
-            f"{len(playlists)} automatic playlists covering {len(covered)} of {lib.n} songs, written to {host(OUT)}.",
-            "Files start with '~ ' and are refilled on every build; remove the prefix to keep one as it is.",
+            f"{len(playlists)} playlists ({what}) covering {len(covered)} of {lib.n} songs, written to {host(OUT)}.",
+            "Automatic files start with '~ ' and are refilled on every build; remove the prefix to keep one as it is. "
+            "Families, sizes and vibes are set in settings.toml.",
         ], [Table("Playlists", ["Songs", "Family", "Playlist", "Top artists"],
                   [[len(pl.idx), pl.name.split(" - ", 1)[0], pl.name.split(" - ", 1)[-1], pl.note] for pl in playlists],
                   numeric={0})])

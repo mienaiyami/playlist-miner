@@ -33,6 +33,16 @@ def ensure_columns(con) -> None:
     con.commit()
 
 
+def pretrained(cls, model_id: str, **kw):
+    """Load from the local Hugging Face cache first; download only if it was
+    never fetched. Hugging Face otherwise checks online on every load, which
+    retries for minutes (and then fails) without internet."""
+    try:
+        return cls.from_pretrained(model_id, local_files_only=True, **kw)
+    except Exception:  # not cached yet (or incomplete): download once
+        return cls.from_pretrained(model_id, **kw)
+
+
 class Clap:
     """CLAP model wrapper; text encoding is also used by build/find."""
 
@@ -40,8 +50,11 @@ class Clap:
         from transformers import ClapModel, ClapProcessor
 
         self.device = device
-        self.proc = ClapProcessor.from_pretrained(CLAP_ID)
-        self.model = ClapModel.from_pretrained(CLAP_ID, use_safetensors=True).eval().to(device) if model else None
+        self.proc = pretrained(ClapProcessor, CLAP_ID)
+        # No use_safetensors here: this repo's main revision ships pytorch_model.bin only,
+        # and forcing safetensors pulls them from a separate conversion revision, which
+        # then can't be loaded without internet.
+        self.model = pretrained(ClapModel, CLAP_ID).eval().to(device) if model else None
 
     def text(self, texts: list[str]) -> np.ndarray:
         import torch
@@ -71,7 +84,7 @@ class Maest:
         from transformers.audio_utils import mel_filter_bank, window_function
 
         self.device = device
-        self.model = ASTForAudioClassification.from_pretrained(MAEST_ID, use_safetensors=True).eval().to(device) if model else None
+        self.model = pretrained(ASTForAudioClassification, MAEST_ID, use_safetensors=True).eval().to(device) if model else None
         self.window = window_function(512, "hann")
         # Same mel settings as the model's preprocessor_config.json / feature_extraction_maest.py.
         self.fb = mel_filter_bank(num_frequency_bins=257, num_mel_filters=96, min_frequency=0, max_frequency=8000,

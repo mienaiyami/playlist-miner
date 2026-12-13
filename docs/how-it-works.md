@@ -142,7 +142,16 @@ results (checked: CLAP cosine 1.0000, MAEST within 0.0002). Uses ~1.2 GB VRAM.
 
 ## 5. build: automatic playlists
 
-All generators work on the analysed songs (one copy per song).
+Which families are built, and their sizes and thresholds, come from
+`settings.toml` (`[build]` and one `[build.<family>]` section each; missing keys
+fall back to built-in defaults). All generators work on the analysed songs (one
+copy per song). Every family ranks songs by its own score, keeps only songs
+above its quality bar, and stops at `max_songs` (default 150): lists are not
+padded to a size. Families are built in the order vibe, crowd, sound, style,
+mood, tempo, era, you, radio; a playlist whose songs are mostly
+(`skip_overlap`, default 75 % of the smaller list) already in an earlier one is
+skipped, except vibes, which are your own. `mine build <family>` builds a
+family once even if it is off: files without the `~ ` prefix, never refilled.
 
 **Similarity** everywhere (clusters, radio, flow order, hidden gems, crowd
 expansion) uses the EffNet and CLAP embeddings together, weighted equally:
@@ -151,14 +160,17 @@ come from MAEST once every song has MAEST scores, otherwise from EffNet.
 
 | Prefix | Method |
 |---|---|
-| **Sound** | k-means on the embeddings, about one cluster per 110 songs; clusters under 8 songs join their nearest neighbour. Every song is in exactly one, so the whole library is covered. Named after the cluster's top two styles, plus a mood when the cluster stands out for it. Clusters are stable: each build starts from the previous build's centroids (stored in the database), new songs join the nearest group, a group keeps its name while its centre stays close (cosine ≥ 0.9), and new groups appear only as the library grows. |
-| **Style** | songs whose top-3 Discogs styles include the style with score ≥ 0.15, plus songs whose MusicBrainz tags name the style. Styles sharing a name under different parents are merged. K-pop is over-predicted by the model, so it needs tag support. Kept when ≥ 15 songs; the 35 largest. |
-| **Mood** | songs above both 0.6 and the library's 88th percentile for that mood |
-| **Vibe** | one per line of `vibes.txt` (`Name | description`): songs whose CLAP match to the description is at least 1.8 standard deviations above the library average, up to 80, at most 4 per artist. Until songs have CLAP embeddings, MTG-Jamendo theme labels are used instead. |
-| **Tempo** | Workout: highest combined danceability, party, aggression, engagement and loudness, at 115–180 BPM. Wind Down: relaxed + acoustic, low energy. Focus: instrumental, calm. |
-| **Era** | decade from the date tag |
-| **You** | On Repeat: played 3+ times. Hidden Gems: never-played songs closest to the play-weighted average embedding of what you play. Forgotten Favourites: played 4+ times, not in the last 45 days. |
-| **Radio** | for the most played songs: the 50 closest songs by 0.75 × embedding similarity + 0.25 × style-profile similarity, at most 3 per artist |
+| Prefix | Method (default settings) |
+|---|---|
+| **Vibe** | one per entry in `[vibes]` (`"Name" = "description"`): songs whose CLAP match to the description is at least `threshold` (1.8) standard deviations above the library average, at most 4 per artist, needing `min_songs` (15). CLAP was trained on audio captions, so descriptions of instruments, production and mood work best. Until songs have CLAP embeddings, MTG-Jamendo theme labels are used instead. |
+| **Crowd** | (off by default) each theme in `[build.crowd] themes`, as in `crowd` below, refreshed every build; fetched web data is reused for `[crowd] cache_days`. |
+| **Sound** | k-means on the embeddings into `groups` (15) clusters; clusters under 8 songs join their nearest neighbour. Each playlist keeps the songs most typical of its group: songs more than 1 standard deviation below the group's mean similarity to its centre are left out. Named after the cluster's top two styles, plus a mood when the cluster stands out for it. Groups are stable: a build starts from the previous build's centroids when their number matches, and a group keeps its name while its centre stays close (cosine ≥ 0.9). |
+| **Style** | songs whose top-3 Discogs styles include the style with score ≥ 0.15, plus songs whose MusicBrainz tags name the style; styles sharing a name under different parents are merged. Umbrella styles covering more than `max_share` (8 %) of the library are left out (the Sound groups cover those), as are labels in `skip` (Vocal, Ballad, Instrumental, Theme, Experimental) and styles sharing `max_overlap` (60 %) of their songs with a bigger one. Up to `max` (12) styles with `min_songs` (40). K-pop is over-predicted by the model, so it needs tag support. |
+| **Mood** | the `moods` listed (happy, sad, relaxed, energetic): songs above both 0.6 and the library's 88th percentile for that mood; energetic = combined danceability, party, aggression, engagement and loudness at least 1 standard deviation above average. |
+| **Tempo** | Workout: energy ≥ 1 standard deviation at 115–180 BPM (half/double aware). Wind Down: relaxed + acoustic, low energy, ≥ 1 SD. Focus: instrumental and calm, ≥ 1 SD. |
+| **Era** | (off by default) one per decade from the date tag, the songs most typical of the decade's sound first. |
+| **You** | On Repeat: played 3+ times. Hidden Gems: never-played songs whose sound is at least 1 SD closer than average to the play-weighted average of what you play. Forgotten Favourites: played 4+ times, not in the last 45 days. |
+| **Radio** | for the `count` (5) most played songs: the `size` (50) closest songs by 0.75 × embedding similarity + 0.25 × style-profile similarity, at most 3 per artist |
 
 Most generators cap songs per artist so one artist cannot fill a playlist.
 
@@ -252,8 +264,25 @@ Progress is printed at each step.
    and reasons, every public playlist with its weight, and songs the playlists
    share that are not in the library. Those also go to the "try these" list.
 
-HTTP responses are cached for 7 days (`data/http`), so repeating a theme within
-a week gives the same result.
+Fetched web data is saved in `data/http` and reused for `[crowd] cache_days`
+(7), so repeating a theme within that time makes no requests and gives the same
+result; messages say whether data came from saved copies or the network.
+Offline behaviour:
+
+- when a site cannot be reached, saved copies of any age are used instead and
+  the site is not tried again during the run (one retry, 20 s timeout), so a
+  run without internet finishes in seconds rather than hanging;
+- `--offline` uses saved copies only; `--refresh` fetches again even when the
+  saved copy is recent (still falling back to it if the fetch fails);
+- the CLAP and MAEST models load from the local Hugging Face cache first and
+  only go online if they were never downloaded. (Hugging Face otherwise checks
+  online on every load, retrying for minutes without internet. CLAP is loaded
+  from its main revision without forcing safetensors: that repo's main revision
+  has only `pytorch_model.bin`, and forcing safetensors fetches them from a
+  conversion revision that cannot be loaded offline.)
+
+Tested with the container's network disabled: a crowd run finished in 16 s
+from saved copies.
 
 ### Network use and rate limits
 

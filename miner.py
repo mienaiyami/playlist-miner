@@ -14,6 +14,8 @@ def main():
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("-o", "--open", action="store_true", help="open the text result in $EDITOR when done")
     common.add_argument("-b", "--browser", action="store_true", help="open the HTML page in the default browser when done")
+    common.add_argument("--offline", action="store_true", help="no network: use saved copies of web data only")
+    common.add_argument("--refresh", action="store_true", help="fetch web data again even if the saved copy is recent")
     _add = sub.add_parser
     sub.add_parser = lambda *a, **k: _add(*a, parents=[common], **k)
 
@@ -33,7 +35,8 @@ def main():
 
     sub.add_parser("enrich", help="fetch ListenBrainz play counts and MusicBrainz genre tags")
 
-    p = sub.add_parser("build", help="regenerate the automatic playlists")
+    p = sub.add_parser("build", help="regenerate the automatic playlists set in settings.toml")
+    p.add_argument("families", nargs="*", help="build only these once, even if turned off (e.g. era); not refilled")
     p.add_argument("--dry-run", action="store_true", help="print what would be made, write nothing")
 
     p = sub.add_parser("radio", help="playlist of songs that sound like a seed song")
@@ -46,8 +49,8 @@ def main():
 
     p = sub.add_parser("crowd", help="playlist from public Deezer/ListenBrainz playlists on a theme")
     p.add_argument("themes", nargs="+")
-    p.add_argument("--playlists", type=int, default=25)
-    p.add_argument("--size", type=int, default=80, help="most songs in the playlist (fewer if evidence runs out)")
+    p.add_argument("--playlists", type=int, default=None, help="public playlists per source (default: settings.toml [crowd])")
+    p.add_argument("--size", type=int, default=None, help="most songs (default: settings.toml [crowd]); fewer if evidence runs out")
     p.add_argument("--no-expand", action="store_true", help="only songs public playlists or tags vouch for")
 
     p = sub.add_parser("recommend", help="'try these' suggestions; optionally around a theme, artist or song")
@@ -67,6 +70,11 @@ def main():
         os.environ["MINE_OPEN"] = "1"
     if a.browser:
         os.environ["MINE_BROWSER"] = "1"
+    # Read by pm.common at import, so set before the imports below.
+    if a.offline:
+        os.environ["MINE_OFFLINE"] = "1"
+    if a.refresh:
+        os.environ["MINE_REFRESH"] = "1"
     from pm import build, crowd, enrich, pipeline, scan
 
     if a.cmd in ("scan", "update"):
@@ -76,7 +84,7 @@ def main():
     if a.cmd in ("analyze", "deep", "update"):
         pipeline.run(a.workers, getattr(a, "limit", 0), getattr(a, "retry_failed", False))
     if a.cmd in ("build", "update"):
-        build.build(dry_run=getattr(a, "dry_run", False))
+        build.build(dry_run=getattr(a, "dry_run", False), only=getattr(a, "families", None) or None)
     if a.cmd == "radio":
         build.radio_cmd(a.seed, a.size)
     if a.cmd == "find":

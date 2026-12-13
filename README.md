@@ -15,10 +15,14 @@ also suggests songs you don't own yet. Your music files are only ever read.
 - **Sound groups** covering the whole library: every song lands in a group of
   songs that sound alike (e.g. "Indie Rock + Indie Pop (relaxed)"), and groups
   stay stable as you add music.
-- **Style, Mood, Tempo, Era** playlists from the audio analysis (Synthwave, City
-  Pop, Shoegaze, sad, party, workout, focus, 1990s ...).
-- **Vibes from your own words**: each line of `vibes.txt` ("Late Night Drive |
-  dark synthwave for driving at night") becomes a playlist.
+- **Style, Mood, Tempo** playlists from the audio analysis (Synthwave, City
+  Pop, Shoegaze, sad, energetic, workout, focus ...), plus Era (decades) on
+  request.
+- **Vibes from your own words**: each entry under `[vibes]` in `settings.toml`
+  ("Late Night Drive" = "dark retro synthwave with pulsing analog synthesizers")
+  becomes a playlist.
+- **You choose what gets built**: families, sizes and thresholds live in
+  `settings.toml`; each playlist keeps only songs that score well, up to 150.
 - **`find "sad piano for late night"`**: a playlist from a description, offline.
 - **`radio "song"`**: songs that sound like one song.
 - **`crowd "anime"`**: public playlists on a theme (Deezer, ListenBrainz) used as
@@ -105,8 +109,11 @@ Below, `mine` stands for either launcher.
 - The steps of `update` also run alone: `scan`, `enrich`, `analyze`
   (`--retry-failed`, `--workers N`), `build`
   (`--dry-run`). Fewer `--workers` use less memory.
-- Vibe playlists are defined in `vibes.txt`, one `Name | description` per line.
-  Edit it and run `mine build`.
+- `mine build era` builds a family once even when it is off in `settings.toml`
+  (no `~ ` prefix, not refilled).
+- `--offline` uses saved web data only; `--refresh` fetches it again even if it
+  is recent. Without internet, `crowd` and `recommend` fall back to saved copies
+  automatically.
 
 ## Configuration (`config.env`)
 
@@ -122,6 +129,21 @@ Below, `mine` stands for either launcher.
 
 `config.env` is git-ignored. `config.example.env` documents every key.
 
+## Settings (`settings.toml`)
+
+What to build and how, separate from `config.env` (machine paths and secrets).
+Each part of the tool has its own section; missing keys fall back to defaults.
+
+| Section | Controls |
+|---|---|
+| `[build]` | `max_songs` per playlist (150; lists stop earlier where scores get weak), `skip_overlap` (skip a playlist that mostly repeats an earlier one) |
+| `[build.<family>]` | `enabled` and the family's own knobs, e.g. `[build.sound] groups = 15`, `[build.style] max = 12`, `[build.mood] moods = [...]`, `[build.era] enabled = false` |
+| `[build.crowd]` | `themes` refreshed as `~ Crowd - <theme>` on every build (off by default) |
+| `[crowd]` | public playlists per source, playlist size, `cache_days` for fetched web data |
+| `[vibes]` | `"Name" = "description"`: one Vibe playlist each. Describe instruments, production and mood; CLAP was trained on audio captions. |
+
+Edit it, then run `mine build` (or `mine update`).
+
 ## Output
 
 Playlists go to `mined-playlists` in the music folder. Names start with a family:
@@ -131,12 +153,12 @@ Playlists go to `mined-playlists` in the music folder. Names start with a family
 | Sound | the whole library grouped by how it sounds |
 | Style | Discogs styles heard in the audio (Synthwave, City Pop, Shoegaze, ...) |
 | Mood | happy, sad, relaxed, aggressive, party, acoustic, instrumental, danceable |
-| Vibe | your descriptions in `vibes.txt` |
+| Vibe | your descriptions in `settings.toml` |
 | Tempo | workout, wind down, focus |
-| Era | decades |
+| Era | decades (off by default) |
 | You | on repeat, hidden gems, forgotten favourites (needs ListenBrainz) |
 | Radio | songs like your most played ones, or any song via `radio` |
-| Find / Crowd | from `find` / `crowd` |
+| Find / Crowd | from `find` / `crowd` (or `[build.crowd]` themes) |
 
 **Automatic playlists start with `~ `** and are refilled on every
 `update`/`build`. To keep one, remove the `~ ` from its name (or copy it): it is
@@ -194,7 +216,8 @@ Details, formulas and measurements: [docs/how-it-works.md](docs/how-it-works.md)
   popularity, `recommend`); your ListenBrainz user name for play counts. Audio
   never leaves the machine.
 - Requests are spaced to stay under each service's rate limit, honour
-  ListenBrainz's rate-limit headers, and are cached for 7-14 days. The
+  ListenBrainz's rate-limit headers, and are saved for 7-14 days (offline runs
+  use the saved copies). The
   ListenBrainz token is only sent where required, so a scrobbler using the same
   token is not affected. See "Network use and rate limits" in
   [docs/how-it-works.md](docs/how-it-works.md).

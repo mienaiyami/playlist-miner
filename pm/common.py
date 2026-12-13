@@ -171,20 +171,54 @@ def _respect_rate_limit(host: str, headers) -> None:
         time.sleep(min(reset_in, 30) + 0.5)
 
 
+# Network modes for this run (set by the --offline / --refresh options).
+NET = {"offline": os.environ.get("MINE_OFFLINE") == "1", "refresh": os.environ.get("MINE_REFRESH") == "1"}
+# How requests were answered this run: cache (fresh copy), fetched, stale (an
+# old copy used because the site was unreachable), failed (no copy at all).
+STATS: dict[str, int] = {"cache": 0, "fetched": 0, "stale": 0, "failed": 0}
+_down: set[str] = set()  # sites found unreachable this run: no more waiting on them
+
+
+def _cache_file(url: str, body: dict | None) -> Path:
+    raw_key = url + (json.dumps(body, sort_keys=True) if body else "")
+    return DATA / "http" / (hashlib.sha1(raw_key.encode()).hexdigest() + ".json")
+
+
+def cache_age(url: str, body: dict | None = None) -> float | None:
+    """Seconds since this request was last saved, or None if never."""
+    f = _cache_file(url, body)
+    return time.time() - f.stat().st_mtime if f.exists() else None
+
+
+def _saved(f: Path, kind: str):
+    if f.exists():
+        STATS[kind] += 1
+        return json.loads(f.read_text("utf-8"))
+    STATS["failed"] += 1
+    return None
+
+
 def http_json(url: str, body: dict | None = None, min_gap: float = 0.2, ttl: int = HTTP_TTL, quiet: bool = False,
               auth: bool = False):
     """GET (or POST JSON) with a disk cache and a per-host delay; None on failure.
+
+    A saved copy younger than ttl is used without asking the network. When a
+    site cannot be reached, a saved copy of any age is used instead (the run
+    keeps working offline), and the site is not tried again during this run.
+    NET["offline"] uses saved copies only; NET["refresh"] ignores their age.
     quiet: don't print failures (for optional lookups).
     auth: send the ListenBrainz token. Only for endpoints that require it: LB
     counts token requests against the user's own allowance, which the scrobbler
     shares, while anonymous requests count against the IP address."""
-    cache_dir = DATA / "http"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    raw_key = url + (json.dumps(body, sort_keys=True) if body else "")
-    f = cache_dir / (hashlib.sha1(raw_key.encode()).hexdigest() + ".json")
-    if ttl and f.exists() and time.time() - f.stat().st_mtime < ttl:
-        return json.loads(f.read_text("utf-8"))
+    f = _cache_file(url, body)
+    f.parent.mkdir(parents=True, exist_ok=True)
     host = urllib.parse.urlparse(url).netloc
+    if NET["offline"]:
+        return _saved(f, "cache")
+    if ttl and f.exists() and not NET["refresh"] and time.time() - f.stat().st_mtime < ttl:
+        return _saved(f, "cache")
+    if host in _down:
+        return _saved(f, "stale")
     data = None
     for attempt in range(4):
         wait = _last_call.get(host, 0) + min_gap - time.time()
@@ -195,7 +229,7 @@ def http_json(url: str, body: dict | None = None, min_gap: float = 0.2, ttl: int
             if auth and LB_TOKEN and host == "api.listenbrainz.org":
                 headers["Authorization"] = f"Token {LB_TOKEN}"
             req = urllib.request.Request(url, data=json.dumps(body).encode() if body else None, headers=headers)
-            with urllib.request.urlopen(req, timeout=60) as r:
+            with urllib.request.urlopen(req, timeout=20) as r:
                 _last_call[host] = time.time()
                 _respect_rate_limit(host, r.headers)
                 if r.status == 204:
@@ -203,7 +237,7 @@ def http_json(url: str, body: dict | None = None, min_gap: float = 0.2, ttl: int
                 data = json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             _last_call[host] = time.time()
-            if e.code in (429, 502, 503) and attempt < 3:
+            if e.code in (429, 502, 503, 504) and attempt < 3:
                 # Prefer the server's own hint for how long to wait.
                 hint = e.headers.get("Retry-After") or e.headers.get("X-RateLimit-Reset-In") if e.headers else None
                 try:
@@ -214,19 +248,24 @@ def http_json(url: str, body: dict | None = None, min_gap: float = 0.2, ttl: int
                 continue
             if not quiet:
                 print(f"  ! HTTP {e.code} {url}", file=sys.stderr)
-            return None
-        except Exception as e:
-            if attempt == 3:
-                if not quiet:
-                    print(f"  ! {e} {url}", file=sys.stderr)
-                return None
-            time.sleep(3)
-            continue
+            return _saved(f, "stale") if e.code >= 500 else None
+        except Exception as e:  # no connection, DNS, timeout
+            if attempt == 0:
+                time.sleep(2)
+                continue
+            _down.add(host)
+            if not quiet:
+                print(f"  ! {host} unreachable ({type(e).__name__}); using saved copies for the rest of this run",
+                      file=sys.stderr)
+            return _saved(f, "stale")
         # Deezer reports quota errors inside a 200 response.
         if isinstance(data, dict) and isinstance(data.get("error"), dict) and data["error"].get("code") == 4:
             time.sleep(5)
             continue
         break
-    if data is not None and ttl:
+    if data is None:
+        return _saved(f, "stale")
+    STATS["fetched"] += 1
+    if ttl:
         f.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
     return data

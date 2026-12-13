@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .build import Lib, Playlist, cap_artists, leaf, load, record, text_scores, write_playlist
-from .common import OUT, REPORTS, db, host, http_json, mark_output, norm, safe_name, text_key
+from .common import OUT, REPORTS, STATS, cache_age, db, host, http_json, mark_output, norm, safe_name, text_key
 from .recommend import record_crowd, song_key
 
 _t0 = 0.0
@@ -48,16 +48,25 @@ class Remote:
     matched: list[int] = field(default_factory=list)
 
 
-def deezer(query: str, limit: int, max_tracks: int = 400) -> list[Remote]:
-    res = http_json(f"https://api.deezer.com/search/playlist?q={urllib.parse.quote(query)}&limit={limit}", min_gap=0.15) or {}
+def _age(url: str) -> str:
+    a = cache_age(url)
+    if a is None:
+        return "new"
+    return f"saved {a / 86400:.0f} d ago" if a >= 86400 else f"saved {a / 3600:.0f} h ago"
+
+
+def deezer(query: str, limit: int, ttl: int, max_tracks: int = 400) -> list[Remote]:
+    url = f"https://api.deezer.com/search/playlist?q={urllib.parse.quote(query)}&limit={limit}"
+    before = _age(url)
+    res = http_json(url, min_gap=0.15, ttl=ttl) or {}
     found = res.get("data", [])
-    log(f"deezer: {len(found)} playlists found, reading their tracks...")
+    log(f"deezer: {len(found)} playlists found ({before}), reading their tracks...")
     out = []
     for n, p in enumerate(found, 1):
         pl = Remote("deezer", p["title"], p["link"])
         nxt = f"https://api.deezer.com/playlist/{p['id']}/tracks?limit=100"
         while nxt and len(pl.tracks) < max_tracks:
-            page = http_json(nxt, min_gap=0.15) or {}
+            page = http_json(nxt, min_gap=0.15, ttl=ttl) or {}
             pl.tracks += [{"artist": t.get("artist", {}).get("name", ""), "title": t.get("title", ""), "mbid": "",
                            "isrc": (t.get("isrc") or "").upper(), "link": t.get("link", "")} for t in page.get("data", [])]
             nxt = page.get("next")
@@ -67,15 +76,17 @@ def deezer(query: str, limit: int, max_tracks: int = 400) -> list[Remote]:
     return out
 
 
-def listenbrainz(query: str, limit: int) -> list[Remote]:
-    res = http_json(f"https://api.listenbrainz.org/1/playlist/search?query={urllib.parse.quote(query)}&count={limit}", min_gap=0.5) or {}
+def listenbrainz(query: str, limit: int, ttl: int) -> list[Remote]:
+    url = f"https://api.listenbrainz.org/1/playlist/search?query={urllib.parse.quote(query)}&count={limit}"
+    before = _age(url)
+    res = http_json(url, min_gap=0.5, ttl=ttl) or {}
     found = res.get("playlists", [])
-    log(f"listenbrainz: {len(found)} playlists found, reading their tracks...")
+    log(f"listenbrainz: {len(found)} playlists found ({before}), reading their tracks...")
     out = []
     for n, p in enumerate(found, 1):
         meta = p["playlist"]
         mbid = meta["identifier"].rstrip("/").rsplit("/", 1)[-1]
-        data = http_json(f"https://api.listenbrainz.org/1/playlist/{mbid}", min_gap=0.5) or {}
+        data = http_json(f"https://api.listenbrainz.org/1/playlist/{mbid}", min_gap=0.5, ttl=ttl) or {}
         tracks = []
         for t in data.get("playlist", {}).get("track", []):
             ident = t.get("identifier", "")
@@ -171,17 +182,19 @@ def _write_html(page, theme, size, eligible, picked, lib, S, votes, tags, fit, r
     ])
 
 
-def crowd(theme: str, playlists: int = 25, size: int = 80, expand: bool = True) -> None:
-    global _t0
-    _t0 = time.time()
-    print(f"=== {theme}", flush=True)
-    log("loading the library...")
-    con = db()
-    lib = load(con)
-    by_mbid, by_isrc, by_text = _index(lib, con)
-    log(f"library: {lib.n} songs")
-
-    remotes = dedupe([p for p in deezer(theme, playlists) + listenbrainz(theme, playlists) if p.tracks])
+def compute(theme: str, lib: Lib, index, playlists: int, size: int, ttl: int, expand: bool = True) -> dict | None:
+    """Fetch public playlists for a theme and pick the library's songs for it.
+    Returns everything the playlist and reports need, or None if too few songs."""
+    by_mbid, by_isrc, by_text = index
+    stats0 = dict(STATS)
+    remotes = dedupe([p for p in deezer(theme, playlists, ttl) + listenbrainz(theme, playlists, ttl) if p.tracks])
+    got = {k: STATS[k] - stats0[k] for k in STATS}
+    log(f"web data: {got['cache']} saved copies, {got['fetched']} fetched"
+        + (f", {got['stale']} old copies used (offline)" if got["stale"] else "")
+        + (f", {got['failed']} unavailable" if got["failed"] else ""))
+    if not remotes:
+        log("no public playlists available (offline and nothing saved for this theme?)")
+        return None
     log(f"matching {sum(len(p.tracks) for p in remotes)} tracks from {len(remotes)} playlists to the library...")
 
     # Match, and count in how many playlists each song (owned or not) appears.
@@ -271,21 +284,27 @@ def crowd(theme: str, playlists: int = 25, size: int = 80, expand: bool = True) 
         order = [int(i) for i in np.argsort(-S) if ok[i] and S[i] >= 0.75]
         picked = cap_artists(lib, order, 4)[:size]
     if len(picked) < 8:
-        log(f"only {len(picked)} songs with enough evidence; no playlist written")
-        return
+        log(f"only {len(picked)} songs with enough evidence; no playlist")
+        return None
+    eligible = int(((vouched | ((fit >= 2.0) if expand else False)) & (S >= 0.75)).sum())
+    return dict(theme=theme, size=size, picked=picked, bonus=dict(bonus), S=S, votes=votes, tags=tags, fit=fit,
+                rated=rated, remotes=remotes, missing=missing, eligible=eligible)
 
-    log(f"ordering {len(picked)} songs for flow...")
-    f = write_playlist(lib, Playlist(f"Crowd - {theme}", picked, bonus=dict(bonus)))
-    record("crowd", [f], replace=False)
+
+def summary(r: dict) -> str:
+    picked, votes, tags = r["picked"], r["votes"], r["tags"]
     from_votes = sum(1 for i in picked if votes[i] > 0)
     from_tags = sum(1 for i in picked if votes[i] == 0 and tags[i] > 0)
     from_sound = len(picked) - from_votes - from_tags
-    log(f"wrote {len(picked)} songs -> {host(OUT / f)}  ({from_votes} from public playlists, {from_tags} from tags/styles, "
-        f"{from_sound} by sound + theme fit)")
+    return f"{from_votes} from public playlists, {from_tags} from tags/styles, {from_sound} by sound + theme fit"
 
-    # Report.
+
+def write_reports(r: dict, lib: Lib, con) -> None:
+    """Text + HTML report, and the shared songs you don't own into "try these"."""
+    theme, size, eligible, picked = r["theme"], r["size"], r["eligible"], r["picked"]
+    S, votes, tags, fit, rated = r["S"], r["votes"], r["tags"], r["fit"], r["rated"]
+    remotes, missing = r["remotes"], r["missing"]
     REPORTS.mkdir(parents=True, exist_ok=True)
-    eligible = int(((vouched | ((fit >= 2.0) if expand else False)) & (S >= 0.75)).sum())
     L = [f"# {theme}", "", f"{len(picked)} songs (of {eligible} with enough evidence; --size {size}).", "",
          "## Songs (score = votes + tags + CLAP fit + rating)", ""]
     for i in picked:
@@ -316,4 +335,50 @@ def crowd(theme: str, playlists: int = 25, size: int = 80, expand: bool = True) 
     for m in missing.values():
         m.pop("lists", None)
     record_crowd(theme, missing, con)
+
+
+def _settings() -> dict:
+    from .settings import load as load_settings
+
+    return load_settings()["crowd"]
+
+
+def crowd(theme: str, playlists: int | None = None, size: int | None = None, expand: bool = True) -> None:
+    """`mine crowd <theme>`: one playlist, written once (no "~ " prefix, not refilled)."""
+    global _t0
+    _t0 = time.time()
+    cfg = _settings()
+    playlists, size = playlists or cfg["playlists"], size or cfg["size"]
+    print(f"=== {theme}", flush=True)
+    log("loading the library...")
+    con = db()
+    lib = load(con)
+    log(f"library: {lib.n} songs")
+    r = compute(theme, lib, _index(lib, con), playlists, size, int(cfg["cache_days"] * 86400), expand)
+    if r is None:
+        return
+    log(f"ordering {len(r['picked'])} songs for flow...")
+    f = write_playlist(lib, Playlist(f"Crowd - {theme}", r["picked"], bonus=r["bonus"]))
+    record("crowd", [f], replace=False)
+    log(f"wrote {len(r['picked'])} songs -> {host(OUT / f)}  ({summary(r)})")
+    write_reports(r, lib, con)
     log("done")
+
+
+def for_build(lib: Lib, themes: list[str], max_songs: int) -> list[Playlist]:
+    """The [build.crowd] themes as playlists for `build` ("~ Crowd - <theme>",
+    refilled each build; fetched web data is reused for cache_days)."""
+    global _t0
+    cfg = _settings()
+    con = db()
+    index = _index(lib, con)
+    out = []
+    for theme in themes:
+        _t0 = time.time()
+        print(f"=== crowd: {theme}", flush=True)
+        r = compute(theme, lib, index, cfg["playlists"], min(cfg["size"], max_songs), int(cfg["cache_days"] * 86400))
+        if r is None:
+            continue
+        write_reports(r, lib, con)
+        out.append(Playlist(f"Crowd - {theme}", r["picked"], note=summary(r), bonus=r["bonus"]))
+    return out
