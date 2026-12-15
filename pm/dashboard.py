@@ -209,7 +209,7 @@ def gather(remap: bool = False) -> dict:
     np.fill_diagonal(sims, -1)
     nn = np.argsort(-sims, axis=1)[:, :10]
     songs = dict(
-        artist=lib.artist, title=lib.title,
+        artist=lib.artist, lead=lib.lead, title=lib.title,
         album=[rows[t]["album"] or "" for t in lib.ids],
         path=[rows[t]["path"] for t in lib.ids],
         fmt=[Path(rows[t]["path"]).suffix.lower().lstrip(".") for t in lib.ids],
@@ -257,7 +257,7 @@ def gather(remap: bool = False) -> dict:
         generated=int(time.time()),
         last_build=kv_get(con, "last_build", None),
         summary=dict(songs=lib.n, files=files, copies=files - lib.n, hours=round(sum(songs["dur"]) / 3600, 1),
-                     bytes=sum(sizes.values()), artists=len({a.lower() for a in lib.artist if a}),
+                     bytes=sum(sizes.values()), artists=len({lib.akey(i) for i in range(lib.n) if lib.lead[i]}),
                      played=int((lib.plays > 0).sum()), listens=int(lib.plays.sum())),
         formats=[dict(fmt=k, files=fmts[k], bytes=sizes[k]) for k, _ in fmts.most_common()],
         health=health,

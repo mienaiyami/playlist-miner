@@ -78,6 +78,13 @@ _PAREN_NOISE = re.compile(
 )
 _DASH_NOISE = re.compile(r"\s+-\s+.*(remaster|version|edit|mix|mono|stereo|live).*$", re.I)
 _ARTIST_SPLIT = re.compile(r"\s*(?:,|&|\bfeat\.?|\bft\.?|\bfeaturing\b|\bx\b|\band\b|;|/)\s*", re.I)
+# Credits: these always separate artists ("Gorillaz; De La Soul", "Gorillaz ft Popcaan",
+# "Odetari w/ Don Toliver", "Cuco × Clairo", "Crystal Castles vs. HEALTH")...
+_CREDIT_STRONG = re.compile(r"\s*(?:;|\s/\s|×|\(?\bfeat\.?|\(?\bft\.?|\(?\bfeaturing\b|\bw/|\bvs\.?(?=\s)|\bmeets\b)\s*", re.I)
+# ...these only sometimes ("Kendrick Lamar & SZA", but "Tyler, The Creator", "Florence + the Machine", "RY X").
+_CREDIT_WEAK = re.compile(r"\s*(?:,|&|\+|\band\b|\bx\b|\bwith\b)\s*", re.I)
+# Not artists: "(produced by Vaundy)"; "SawanoHiroyuki[nZk]:Aimer" credits the singer after the colon.
+_CREDIT_NOISE = re.compile(r"\s*\((?:prod\.|produced by)[^)]*\)|(?<=\])\s*:.*$", re.I)
 
 
 def norm(s: str) -> str:
@@ -93,6 +100,47 @@ def title_key(title: str) -> str:
 def artist_key(artist: str) -> str:
     first = _ARTIST_SPLIT.split((artist or "").strip(), maxsplit=1)[0]
     return norm(first) or norm(artist)
+
+
+class ArtistNames:
+    """The lead artist of a credit, using the library to tell names from lists.
+
+    Picard's ARTISTS tag answers it exactly and is used when present. Without
+    it: ";", feat./ft./featuring, "w/", "×", "vs.", "meets" and " / " always end
+    the lead artist. "&", ",", "+", "and", "x" and "with" end it only when the
+    part before it or the part right after it is credited on its own in
+    the library: "Kendrick Lamar & SZA" is led by Kendrick Lamar, "Lady Gaga &
+    Bruno Mars" by Lady Gaga when Bruno Mars has solo songs, while "Tyler, The
+    Creator", "Florence + the Machine" and "Simon & Garfunkel" stay whole.
+    Used for grouping and display; matching songs across sources keeps the
+    context-free artist_key, whose values are stored.
+    """
+
+    def __init__(self, credits, named=()):
+        """credits: every ARTIST credit; named: individual artist names known for
+        sure (Picard's ARTISTS tag), which count as solo names too."""
+        self.solo = {norm(self._first(c)) for c in credits if c} | {norm(n) for n in named if n}
+
+    @staticmethod
+    def _first(credit: str) -> str:
+        credit = _CREDIT_NOISE.sub("", (credit or "").strip()).strip()
+        return _CREDIT_STRONG.split(credit, maxsplit=1)[0].strip(" ,(") or credit
+
+    def lead(self, credit: str, artists: list[str] | None = None) -> str:
+        """artists: the file's ARTISTS tag; when present, its first name is the lead."""
+        if artists:
+            return artists[0].strip()
+        first = self._first(credit)
+        cuts = list(_CREDIT_WEAK.finditer(first))
+        for k, m in enumerate(cuts):  # each connector in turn: "Sidewalks and Skeletons with X"
+            left = first[:m.start()].strip()
+            right = first[m.end():cuts[k + 1].start() if k + 1 < len(cuts) else None].strip()
+            if left and (norm(left) in self.solo or norm(right) in self.solo):
+                return left
+        return first
+
+    def key(self, credit: str, artists: list[str] | None = None) -> str:
+        return norm(self.lead(credit, artists)) or norm(credit)
 
 
 def text_key(artist: str, title: str) -> str:
@@ -141,6 +189,9 @@ def db() -> sqlite3.Connection:
     have = {r[1] for r in con.execute("PRAGMA table_info(tracks)")}
     if "rating" not in have:  # added later; scan fills it (TAGS_VERSION)
         con.execute("ALTER TABLE tracks ADD COLUMN rating INTEGER")
+        con.commit()
+    if "artists" not in have:  # Picard's ARTISTS tag as a JSON list; scan fills it (TAGS_VERSION 3)
+        con.execute("ALTER TABLE tracks ADD COLUMN artists TEXT")
         con.commit()
     return con
 

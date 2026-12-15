@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .common import DATA, FORMAT_RANK, LIBRARY, OUT, PL_BASE, REPORTS, SLASH, artist_key, db, host, kv_get, kv_set, mark_output, norm, safe_name, text_key
+from .common import DATA, FORMAT_RANK, ArtistNames, LIBRARY, OUT, PL_BASE, REPORTS, SLASH, artist_key, db, host, kv_get, kv_set, mark_output, norm, safe_name, text_key
 
 MANIFEST = DATA / "generated.json"
 # Marks playlists that `build` refills every run. Remove it from a file name to keep that playlist as it is.
@@ -67,13 +67,18 @@ class Lib:
     plays: np.ndarray | None = None
     rating: np.ndarray | None = None  # user's RATING 1-10, NaN when not rated
     last: np.ndarray | None = None
+    credits: list[list[str]] = field(default_factory=list)  # ARTISTS tag per song ([] when missing)
+    lead: list[str] = field(default_factory=list)  # lead artist per song (ArtistNames)
+    names: ArtistNames | None = None
 
     @property
     def n(self):
         return len(self.ids)
 
     def akey(self, i):
-        return artist_key(self.artist[i])
+        """The song's lead artist as a key: "Gorillaz ft Popcaan" and
+        "Gorillaz; De La Soul" are both Gorillaz (caps, flow, grouping)."""
+        return norm(self.lead[i]) if self.lead else artist_key(self.artist[i])
 
 
 def load(con=None) -> Lib:
@@ -112,6 +117,11 @@ def load(con=None) -> Lib:
         f={c: np.array([r[c] if r[c] is not None else np.nan for r in rows], dtype=np.float32) for c in SCALARS},
         styles=styles, themes=kv_get(con, "themes", []), C=C if has_clap.any() else None,
     )
+    # Lead artists, from Picard's ARTISTS tag where present, else from the credit text.
+    every = con.execute("SELECT artist, artists FROM tracks").fetchall()
+    lib.names = ArtistNames([r["artist"] for r in every], [a for r in every if r["artists"] for a in json.loads(r["artists"])])
+    lib.credits = [json.loads(r["artists"]) if r["artists"] else [] for r in rows]
+    lib.lead = [lib.names.lead(a, c) for a, c in zip(lib.artist, lib.credits)]
     # Map every copy of a song (e.g. an mp3 twin) onto the kept copy.
     pos = {tid: i for i, tid in enumerate(lib.ids)}
     canon = {}
@@ -347,7 +357,33 @@ def flow_order(lib: Lib, idx: list[int], start: int | None = None, bonus: dict |
         left[nxt] = False
         cur = nxt
     order = _two_opt(C ** 1.5, order, fixed_start=start in idx)
+    order = _split_artist_runs(order, artists, C)
     return [idx[j] for j in order]
+
+
+def _split_artist_runs(order: list[int], artists: list[str], C: np.ndarray) -> list[int]:
+    """Move the second song of any same-artist pair to the cheapest place where
+    it touches neither neighbour's artist. The cost penalty makes pairs rare;
+    this removes the rest whenever any such place exists."""
+    order = list(order)
+    for _ in range(len(order)):
+        k = next((k for k in range(len(order) - 1) if artists[order[k]] == artists[order[k + 1]]), None)
+        if k is None:
+            break
+        song = order.pop(k + 1)
+        best, best_cost = None, np.inf
+        for pos in range(1, len(order) + 1):
+            prev, nxt = order[pos - 1], order[pos] if pos < len(order) else None
+            if artists[prev] == artists[song] or (nxt is not None and artists[nxt] == artists[song]):
+                continue
+            cost = C[prev, song] + (C[song, nxt] - C[prev, nxt] if nxt is not None else 0.0)
+            if cost < best_cost:
+                best, best_cost = pos, cost
+        if best is None:  # one artist dominates: no place left, keep it where it was
+            order.insert(k + 1, song)
+            break
+        order.insert(best, song)
+    return order
 
 
 def cap_artists(lib: Lib, idx, per_artist: int) -> list[int]:
@@ -365,7 +401,7 @@ def leaf(style: str) -> str:
 
 
 def top_artists(lib: Lib, idx, k: int = 2) -> list[str]:
-    c = Counter(lib.artist[i] for i in idx if lib.artist[i])
+    c = Counter(lib.lead[i] for i in idx if lib.lead[i])
     return [a for a, _ in c.most_common(k)]
 
 
@@ -527,8 +563,9 @@ def seed_songs(lib: Lib, seeds: list[str], min_rating: float) -> list[int]:
             if i is not None:
                 out.append(i)
             continue
-        k = f" {norm(s)} "
-        out += [i for i in range(lib.n) if k in f" {norm(lib.artist[i])} " and lib.rating[i] >= min_rating]
+        k = norm(s)
+        out += [i for i in range(lib.n) if lib.rating[i] >= min_rating and (
+            any(norm(a) == k for a in lib.credits[i]) if lib.credits[i] else f" {k} " in f" {norm(lib.artist[i])} ")]
     return list(dict.fromkeys(out))
 
 

@@ -6,16 +6,22 @@ import os
 import re
 from pathlib import Path
 
+import json
+
 import mutagen
 from mutagen.easyid3 import EasyID3
+from mutagen.easymp4 import EasyMP4Tags
 
 from .common import AUDIO_EXT, IGNORE_FILE, LIBRARY, OUT, db, kv_get, kv_set, text_key
 
-TAGS_VERSION = 2  # 2: RATING
+TAGS_VERSION = 3  # 2: RATING, 3: ARTISTS
 from .ignore import Ignore
 
 # The user's own RATING (1-10): FLAC "RATING", MP3 "TXXX:rating".
 EasyID3.RegisterTXXXKey("rating", "rating")
+# Picard's ARTISTS: every credited artist as its own value ("Post Malone", "Swae Lee").
+EasyID3.RegisterTXXXKey("artists", "ARTISTS")
+EasyMP4Tags.RegisterFreeformKey("artists", "ARTISTS")
 
 
 def _first(tags, key: str) -> str:
@@ -43,6 +49,7 @@ def read_tags(path: Path) -> dict | None:
             title = path.stem
     year = re.match(r"\d{4}", _first(t, "date") or _first(t, "originaldate"))
     rating = re.match(r"\d+", _first(t, "rating"))
+    artists = [str(a).strip() for a in (t.get("artists") or []) if str(a).strip()]
     return dict(
         artist=artist,
         title=title,
@@ -53,6 +60,7 @@ def read_tags(path: Path) -> dict | None:
         mbid=_first(t, "musicbrainz_trackid").lower(),
         isrc=_first(t, "isrc").upper().replace("-", ""),
         artist_mbid=_first(t, "musicbrainz_artistid").lower(),
+        artists=json.dumps(artists, ensure_ascii=False) if artists else "",
         duration=float(getattr(m.info, "length", 0) or 0),
         # Missing means "not rated yet", not "bad"; kept as NULL.
         rating=int(rating.group()) if rating and 1 <= int(rating.group()) <= 10 else None,
@@ -98,14 +106,15 @@ def scan(rescan: bool = False) -> None:
                 con.execute(
                     "UPDATE tracks SET sig=:sig, artist=:artist, title=:title, album=:album, albumartist=:albumartist,"
                     " genre=:genre, year=:year, mbid=:mbid, isrc=:isrc, artist_mbid=:artist_mbid, duration=:duration,"
-                    " rating=:rating"
+                    " rating=:rating, artists=:artists"
                     " WHERE id=:id",
                     dict(tags, sig=sig, id=old[0]),
                 )
             else:
                 cur = con.execute(
-                    "INSERT INTO tracks (path, sig, artist, title, album, albumartist, genre, year, mbid, isrc, artist_mbid, duration, rating)"
-                    " VALUES (:path, :sig, :artist, :title, :album, :albumartist, :genre, :year, :mbid, :isrc, :artist_mbid, :duration, :rating)",
+                    "INSERT INTO tracks (path, sig, artist, title, album, albumartist, genre, year, mbid, isrc, artist_mbid, duration, rating, artists)"
+                    " VALUES (:path, :sig, :artist, :title, :album, :albumartist, :genre, :year, :mbid, :isrc, :artist_mbid, :duration,"
+                    " :rating, :artists)",
                     dict(tags, path=rel, sig=sig),
                 )
                 new_ids.append(cur.lastrowid)

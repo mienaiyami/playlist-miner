@@ -1041,7 +1041,7 @@ function openPlaylist(k) {
     <div class="three">
       <section><h2>Styles</h2>${rankRows(countBy(idx.map(i => S.style[i])).slice(0, 8), f.n, "")}</section>
       <section><h2>Moods</h2>${rankRows(countBy(idx.map(i => MOODS[S.mood[i]] || "No strong mood")), f.n, "")}</section>
-      <section><h2>Artists</h2>${rankRows(countBy(idx.map(i => S.artist[i])).slice(0, 8), f.n, "")}</section>
+      <section><h2>Artists</h2>${rankRows(countBy(idx.map(i => (S.lead || S.artist)[i])).slice(0, 8), f.n, "")}</section>
     </div>
     <section><h2>Tempo spread</h2><div class="chart" style="max-width:640px">${columns(bins, {w: 640, h: 150, label: "Songs per tempo in this playlist"})}</div></section>
     <section style="margin-top:24px"><h2>Songs, in playlist order</h2>

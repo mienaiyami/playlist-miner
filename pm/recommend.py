@@ -351,12 +351,12 @@ def focus(query: str, seeds: int = 40, min_rating: int = 6, min_plays: int = 3) 
     import numpy as np
 
     from .build import clap_text, find_seed, load, text_scores, zscore
-    from .common import REPORTS, artist_key, norm, safe_name
+    from .common import REPORTS, norm, safe_name
 
     con = db()
     lib = load(con)
     q = norm(query)
-    by_artist = [i for i in range(lib.n) if lib.akey(i) == artist_key(query) or norm(lib.artist[i]) == q]
+    by_artist = [i for i in range(lib.n) if lib.akey(i) == lib.names.key(query) or norm(lib.artist[i]) == q]
     seed_i = find_seed(lib, query) if not by_artist else None
     exact_song = seed_i is not None and q in (norm(lib.title[seed_i]), norm(f"{lib.artist[seed_i]} {lib.title[seed_i]}"))
     if by_artist or exact_song:

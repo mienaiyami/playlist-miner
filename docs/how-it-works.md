@@ -16,7 +16,8 @@ audio ──────analyze──▶ │  library.db  │ ──find──�
 ## 1. scan: tags into the database
 
 Walks the library and reads each audio file's tags with mutagen: artist, title,
-album, date, genre, MusicBrainz recording/artist IDs, ISRC and the user's
+album, date, genre, MusicBrainz recording/artist IDs, ISRC, Picard's ARTISTS
+(each credited artist separately) and the user's
 RATING (FLAC `RATING`, MP3 `TXXX:rating`, 1-10; missing = not rated yet). A file is only
 re-read when its size or modification time changed, so routine runs are quick.
 
@@ -49,6 +50,21 @@ every `.m3u8` in the output folder, including playlists you kept (see Files
 below), so they keep playing. Playlists the tool still owns also lose entries
 whose file was deleted; kept ones are otherwise left exactly as they are.
 Playlists outside the output folder are never touched.
+
+**Lead artist.** Per-artist caps, the flow ordering and artist counts use each
+song's lead artist, so "Gorillaz", "Gorillaz ft Popcaan" and "Gorillaz; De La
+Soul" are one artist. With Picard's ARTISTS tag (85 % of one real library) the
+lead is its first name, which is exact: "Post Malone & Swae Lee" is Post
+Malone, "Daryl Hall & John Oates" stays one artist. Without it, the credit
+text is split: `;`, feat./ft./featuring, `w/`, `×`, `vs.`, `meets` and ` / `
+always end the lead artist; `&`, `,`, `+`, `and`, `x` and `with` end it only
+when the part before or right after is credited alone somewhere in the library
+(so "Kendrick Lamar & SZA" is Kendrick Lamar, while "Tyler, The Creator",
+"Florence + the Machine" and "RY X" stay whole). "(produced by ...)" is dropped
+and "SawanoHiroyuki[nZk]:ReN" is led by SawanoHiroyuki[nZk]. On that library:
+1,130 distinct credit strings, 675 lead artists. Matching songs across sources
+(ListenBrainz, crowd, suggestions) keeps the simpler first-name key, whose
+values are stored.
 
 ## 2. enrich: data from ListenBrainz
 
@@ -195,7 +211,10 @@ Two songs by the same artist next to each other add 0.35.
 Measured on 7 playlists against greedy alone: lower mean, 95th-percentile and
 worst transition in every one (worst e.g. 0.84 → 0.61), and no same-artist
 neighbours. (An earlier version split same-artist neighbours by swapping after
-2-opt; the swaps undid the smoothing.)
+2-opt; the swaps undid the smoothing.) The penalty still left a few pairs
+(8 in 52 playlists once lead artists were exact), so a last step moves the
+second song of a pair to the cheapest place where neither neighbour shares its
+artist; it touches only those songs. Afterwards: none in all 52.
 
 ### Files
 
