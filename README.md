@@ -144,7 +144,8 @@ Each part of the tool has its own section; missing keys fall back to defaults.
 
 | Section | Controls |
 |---|---|
-| `[build]` | `max_songs` per playlist (150; lists stop earlier where scores get weak), `skip_overlap` (skip a playlist that mostly repeats an earlier one) |
+| `[build]` | `max_songs` per playlist (150; lists stop earlier where scores get weak), `skip_overlap` (skip a playlist that mostly repeats an earlier one), `use_windows` (use `[analysis]` windows; off by default), `skip_longer_than` (seconds; keeps hour-long mixes out of generated playlists; off by default) |
+| `[analysis]` | `windows` (1 = CLAP/MAEST hear the middle 30 s, the default; 5 = also five windows across the song), `windows_min_length` / `windows_max_length` (seconds), e.g. only songs of 4.5 min or more |
 | `[build.<family>]` | `enabled` and the family's own knobs, e.g. `[build.sound] groups = 15`, `[build.style] max = 12`, `[build.mood] moods = [...]`, `[build.era] enabled = false` |
 | `[build.crowd]` | `themes` refreshed as `~ Crowd - <theme>` on every build (off by default) |
 | `[crowd]` | public playlists per source, playlist size, `cache_days` for fetched web data |

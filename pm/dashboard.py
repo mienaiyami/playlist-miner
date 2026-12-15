@@ -205,6 +205,15 @@ def gather(remap: bool = False) -> dict:
     energy = (f["danceable"] + f["party"] + f["aggressive"]) / 3
     moods = np.stack([np.nan_to_num(f[c]) for c in MOOD_COLS], 1)
     mood = [MOOD_COLS[j] if moods[i, j] >= 0.5 else "" for i, j in enumerate(moods.argmax(1))]
+    # Songs analysed in windows: main style per window, and how much the sound changes
+    # (1 - mean similarity between its windows; the library median was ~0.13).
+    win = [[] for _ in range(lib.n)]
+    change = [-1.0] * lib.n
+    for i, W in lib.Cw.items():
+        P = W @ W.T
+        change[i] = round(float(1 - P[np.triu_indices(len(W), 1)].mean()), 3)
+        if i in lib.Gw and lib.Gw[i].shape[1] == len(lib.styles):
+            win[i] = [leaf(lib.styles[int(g.argmax())]) for g in lib.Gw[i]]
     sims = lib.E @ lib.E.T
     np.fill_diagonal(sims, -1)
     nn = np.argsort(-sims, axis=1)[:, :10]
@@ -224,7 +233,7 @@ def gather(remap: bool = False) -> dict:
         energy=[round(float(e), 3) for e in np.nan_to_num(energy)],
         valence=[round(float(v), 3) for v in np.nan_to_num(f["happy"] - f["sad"])],
         x=[round(float(v), 4) for v in Y[:, 0]], y=[round(float(v), 4) for v in Y[:, 1]],
-        nn=nn.tolist(),
+        nn=nn.tolist(), win=win, change=change,
     )
 
     # Library totals and tag health (all files, including flac/mp3 copies).

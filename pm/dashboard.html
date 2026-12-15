@@ -706,6 +706,8 @@ function select(i, center) {
       <dt>Your rating</dt><dd>${S.rating[i] ? S.rating[i] + " / 10" : '<span class="mute">not rated yet</span>'}</dd>
       <dt>Plays</dt><dd>${n0(S.plays[i])}</dd>
       <dt>Length</dt><dd>${mmss(S.dur[i])} · ${esc(S.fmt[i].toUpperCase())}</dd>
+      ${S.change && S.change[i] >= 0 ? `<dt>Through the song</dt><dd>${S.change[i] >= .25 ? "changes a lot" : S.change[i] >= .15 ? "changes some" : "steady"}
+        <span class="mute">(${S.change[i].toFixed(2)})</span>${S.win[i].length ? `<br><span class="mute">${S.win[i].map(esc).join(" → ")}</span>` : ""}</dd>` : ""}
     </dl>
     <div class="path"><code>${esc(S.path[i])}</code><button class="btn ghost" type="button" data-copy="${esc(S.path[i])}" data-what="the path" aria-label="Copy path">${icon("copy")}</button></div>
     <div class="acts">

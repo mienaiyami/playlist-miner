@@ -70,6 +70,10 @@ class Lib:
     credits: list[list[str]] = field(default_factory=list)  # ARTISTS tag per song ([] when missing)
     lead: list[str] = field(default_factory=list)  # lead artist per song (ArtistNames)
     names: ArtistNames | None = None
+    dur: np.ndarray | None = None  # seconds
+    Cw: dict = field(default_factory=dict)  # song index -> (windows, 512) CLAP per window, when analysed
+    Gw: dict = field(default_factory=dict)  # song index -> (windows, styles) MAEST per window
+    windowed: bool = False  # [build] use_windows: C/G are window averages and text matches use the windows
 
     @property
     def n(self):
@@ -81,12 +85,18 @@ class Lib:
         return norm(self.lead[i]) if self.lead else artist_key(self.artist[i])
 
 
-def load(con=None) -> Lib:
+def load(con=None, for_playlists: bool = False) -> Lib:
+    """The analysed library, one copy per song. for_playlists: leave out files
+    longer than [build] skip_longer_than (hour-long mixes)."""
     con = con or db()
+    from . import settings as S
     from .deep import ensure_columns
 
+    bcfg = S.load()["build"]
     ensure_columns(con)
     rows = con.execute("SELECT t.*, f.*, f.genre AS genre_vec FROM tracks t JOIN features f ON f.track_id = t.id WHERE f.ok = 1").fetchall()
+    if for_playlists and bcfg["skip_longer_than"]:
+        rows = [r for r in rows if (r["duration"] or 0) <= bcfg["skip_longer_than"]]
     # Keep one copy per song (flac beats mp3).
     best = {}
     for r in rows:
@@ -102,6 +112,16 @@ def load(con=None) -> Lib:
     E = np.stack([np.frombuffer(r["emb"], np.float16) for r in rows]).astype(np.float32)
     E /= np.linalg.norm(E, axis=1, keepdims=True) + 1e-9
     C = np.stack([np.frombuffer(r["clap"], np.float16) if r["clap"] else np.zeros(512, np.float16) for r in rows]).astype(np.float32)
+    # Optional windows across the song ([analysis] windows); used when [build] use_windows is on.
+    Cw = {i: np.frombuffer(r["clap_w"], np.float16).astype(np.float32).reshape(r["windows"], -1)
+          for i, r in enumerate(rows) if r["clap_w"] and r["windows"]}
+    Gw = {i: np.frombuffer(r["maest_w"], np.float16).astype(np.float32).reshape(r["windows"], -1)
+          for i, r in enumerate(rows) if r["maest_w"] and r["windows"]}
+    windowed = bool(bcfg["use_windows"]) and bool(Cw)
+    if windowed:
+        for i, W in Cw.items():  # the song's sound: average of its windows instead of the middle alone
+            m = W.mean(0)
+            C[i] = m / (np.linalg.norm(m) + 1e-9)
     has_clap = np.linalg.norm(C, axis=1) > 0
     # Similarity uses both embeddings equally (EffNet: timbre/production, CLAP: broader character).
     X = np.hstack([E * np.sqrt(0.5), C * np.sqrt(0.5)])
@@ -109,6 +129,9 @@ def load(con=None) -> Lib:
     use_maest = all(r["maest"] for r in rows)
     styles = kv_get(con, "maest_styles", []) if use_maest else kv_get(con, "styles", [])
     G = np.stack([np.frombuffer(r["maest"] if use_maest else r["genre_vec"], np.float16) for r in rows]).astype(np.float32)
+    if windowed and use_maest:
+        for i, W in Gw.items():
+            G[i] = W.mean(0)
     lib = Lib(
         ids=[r["id"] for r in rows], paths=[r["path"] for r in rows],
         artist=[r["artist"] or "" for r in rows], title=[r["title"] or "" for r in rows],
@@ -117,6 +140,8 @@ def load(con=None) -> Lib:
         f={c: np.array([r[c] if r[c] is not None else np.nan for r in rows], dtype=np.float32) for c in SCALARS},
         styles=styles, themes=kv_get(con, "themes", []), C=C if has_clap.any() else None,
     )
+    lib.dur = np.array([r["duration"] or 0 for r in rows], dtype=np.float32)
+    lib.Cw, lib.Gw, lib.windowed = Cw, Gw, windowed
     # Lead artists, from Picard's ARTISTS tag where present, else from the credit text.
     every = con.execute("SELECT artist, artists FROM tracks").fetchall()
     lib.names = ArtistNames([r["artist"] for r in every], [a for r in every if r["artists"] for a in json.loads(r["artists"])])
@@ -547,10 +572,22 @@ def clap_text(texts: list[str]) -> np.ndarray:
 
 
 def text_scores(lib: Lib, query: str) -> np.ndarray:
-    """How well each song matches a description (CLAP), as z-scores over the library."""
-    s = lib.C @ clap_text([query])[0]
+    """How well each song matches a description (CLAP), as z-scores over the library.
+
+    With use_windows, a song analysed in windows scores what at least 60 % of
+    its windows reach (3 of 5): it has to fit most of the way through, so a
+    quiet intro doesn't make a loud song "Sleep" and one drop doesn't make a
+    calm song "Hype"."""
+    t = clap_text([query])[0]
+    s = lib.C @ t
     s[np.linalg.norm(lib.C, axis=1) == 0] = s.min()
-    return zscore(s)
+    z = zscore(s)
+    if lib.windowed:
+        mu, sd = s.mean(), s.std() + 1e-9
+        for i, W in lib.Cw.items():
+            wz = np.sort((W @ t - mu) / sd)
+            z[i] = wz[-int(np.ceil(0.6 * len(wz)))]
+    return z
 
 
 def seed_songs(lib: Lib, seeds: list[str], min_rating: float) -> list[int]:
@@ -826,7 +863,7 @@ def build(dry_run: bool = False, only: list[str] | None = None) -> None:
         if bad:
             print(f"build: unknown family {', '.join(bad)}; choose from {', '.join(S.FAMILIES)}")
             return
-    lib = load()
+    lib = load(for_playlists=True)
     if lib.n < 50:
         print("build: not enough analysed songs yet; run `mine analyze` first")
         return
@@ -918,7 +955,7 @@ def radio_cmd(query: str, size: int | None) -> None:
     from .settings import load as load_settings
 
     size = size or load_settings()["build"]["radio"]["size"]
-    lib = load()
+    lib = load(for_playlists=True)
     seed = find_seed(lib, query)
     if seed is None:
         print(f"radio: no song matches '{query}'")
@@ -931,7 +968,7 @@ def radio_cmd(query: str, size: int | None) -> None:
 
 
 def find_cmd(queries: list[str], size: int) -> None:
-    lib = load()
+    lib = load(for_playlists=True)
     if lib.C is None:
         print("find: run `mine deep` first (CLAP embeddings are missing)")
         return

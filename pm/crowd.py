@@ -352,7 +352,7 @@ def crowd(theme: str, playlists: int | None = None, size: int | None = None, exp
     print(f"=== {theme}", flush=True)
     log("loading the library...")
     con = db()
-    lib = load(con)
+    lib = load(con, for_playlists=True)
     log(f"library: {lib.n} songs")
     r = compute(theme, lib, _index(lib, con), playlists, size, int(cfg["cache_days"] * 86400), expand)
     if r is None:

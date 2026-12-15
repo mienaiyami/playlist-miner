@@ -27,7 +27,9 @@ SEGMENT = 30.0
 
 def ensure_columns(con) -> None:
     have = {r[1] for r in con.execute("PRAGMA table_info(features)")}
-    for col, typ in (("clap", "BLOB"), ("maest", "BLOB"), ("deep_version", "INTEGER"), ("deep_err", "TEXT")):
+    # clap_w / maest_w: per-window results ([analysis] windows), `windows` of them, float16.
+    for col, typ in (("clap", "BLOB"), ("maest", "BLOB"), ("deep_version", "INTEGER"), ("deep_err", "TEXT"),
+                     ("clap_w", "BLOB"), ("maest_w", "BLOB"), ("windows", "INTEGER"), ("windows_err", "TEXT")):
         if col not in have:
             con.execute(f"ALTER TABLE features ADD COLUMN {col} {typ}")
     con.commit()

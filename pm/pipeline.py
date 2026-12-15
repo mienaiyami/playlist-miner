@@ -7,6 +7,10 @@ the same audio (see deep.py). One process runs CLAP and MAEST, on the GPU when
 there is one, else on the CPU. Songs only do the parts they still need, so
 results are identical to running the two passes separately, with half the
 file reads and one start-up.
+
+Optional ([analysis] windows in settings.toml, off by default): CLAP and MAEST
+also hear several 30 s windows spread over each song, for songs whose middle
+may not be typical (long songs, songs with very different sections).
 """
 
 from __future__ import annotations
@@ -70,7 +74,47 @@ def prepare(job) -> dict:
     return out
 
 
+def window_starts(duration: float, n: int) -> list[float]:
+    """Starts of n 30 s windows centred at evenly spread points (10/30/50/70/90 %
+    for five); the middle one is the window the main pass uses."""
+    return [max(0.0, min(duration - D.SEGMENT, duration * (k + 0.5) / n - D.SEGMENT / 2)) for k in range(n)]
+
+
+def prepare_windows(job) -> tuple:
+    """CLAP/MAEST inputs for every window of one song (optional, [analysis] windows)."""
+    tid, rel, duration, n = job
+    _, clap, maest = _W
+    try:
+        cx, mx = [], []
+        for start in window_starts(duration, n):
+            x, sr = load_native(str(LIBRARY / rel), start, D.SEGMENT)
+            a48 = resample(x, sr, 48000)
+            if len(a48) < 48000:
+                raise ValueError("audio too short")
+            cx.append(clap.features(a48))
+            mx.append(maest.features(resample(a48, 48000, 16000)))
+        return tid, cx, mx, None
+    except Exception as e:
+        return tid, None, None, f"{type(e).__name__}: {e}"[:300]
+
+
 A_COLS = [c for c in A.COLS if c != "track_id"]
+
+
+def _window_jobs(con) -> tuple[list, int]:
+    """Songs that need windows under the current [analysis] settings."""
+    from .settings import load as settings
+
+    cfg = settings()["analysis"]
+    n = int(cfg["windows"])
+    if n <= 1:
+        return [], n
+    lo, hi = float(cfg["windows_min_length"]), float(cfg["windows_max_length"]) or 1e9
+    rows = con.execute(
+        "SELECT t.id, t.path, t.duration FROM tracks t JOIN features f ON f.track_id = t.id"
+        " WHERE f.ok = 1 AND f.clap IS NOT NULL AND t.duration >= ? AND t.duration <= ?"
+        " AND (f.windows IS NULL OR f.windows != ?) ORDER BY t.id", (lo, hi, n)).fetchall()
+    return [(r[0], r[1], r[2], n) for r in rows], n
 
 
 def run(workers: int = 0, limit: int = 0, retry_failed: bool = False) -> None:
@@ -91,7 +135,11 @@ def run(workers: int = 0, limit: int = 0, retry_failed: bool = False) -> None:
     jobs = [j for j in jobs if j[3] or j[4]]
     if limit:
         jobs = jobs[:limit]
-    if not jobs:
+    # Optional windows: only for songs already analysed (new songs get theirs on the next run).
+    wjobs, n_win = _window_jobs(con)
+    if limit:
+        wjobs = wjobs[: max(0, limit - len(jobs))]
+    if not jobs and not wjobs:
         print("analyze: everything is up to date")
         return
     n_a, n_d = sum(j[3] for j in jobs), sum(j[4] for j in jobs)
@@ -101,19 +149,20 @@ def run(workers: int = 0, limit: int = 0, retry_failed: bool = False) -> None:
     pool = Pool(workers, initializer=_init_worker)
     device = D.gpu_device() or "cpu"
     clap = maest = None
-    if n_d:
+    if n_d or wjobs:
         import torch
 
         if device == "cpu":
             torch.set_num_threads(max(2, cpus // 2))
         clap, maest = D.Clap(device), D.Maest(device)
-    print(f"analyze: {len(jobs)} songs ({n_a} first pass, {n_d} CLAP/MAEST on the {device.upper()}),"
-          f" {workers} workers (safe to stop; it resumes)", flush=True)
+    if jobs:
+        print(f"analyze: {len(jobs)} songs ({n_a} first pass, {n_d} CLAP/MAEST on the {device.upper()}),"
+              f" {workers} workers (safe to stop; it resumes)", flush=True)
     upsert = (f"INSERT INTO features (track_id, {', '.join(A_COLS)}) VALUES (:track_id, {', '.join(':' + c for c in A_COLS)})"
               f" ON CONFLICT(track_id) DO UPDATE SET {', '.join(f'{c} = excluded.{c}' for c in A_COLS)}")
     t0, done, failed = time.time(), 0, 0
     with pool:
-        for out in pool.imap_unordered(prepare, jobs, chunksize=2):
+        for out in pool.imap_unordered(prepare, jobs, chunksize=2) if jobs else ():
             if "a" in out:
                 # Update in place: a whole-row replace would wipe the CLAP/MAEST columns.
                 con.execute(upsert, {"track_id": out["track_id"], **{c: out["a"].get(c) for c in A_COLS}})
@@ -130,7 +179,39 @@ def run(workers: int = 0, limit: int = 0, retry_failed: bool = False) -> None:
                 rate = done / (time.time() - t0)
                 print(f"  {done}/{len(jobs)}  {rate:.1f} songs/s  ~{(len(jobs) - done) / rate / 60:.0f} min left"
                       f"  ({failed} failed)", flush=True)
+        if wjobs:
+            _run_windows(con, pool, clap, maest, wjobs, n_win, device)
     if n_d and not con.execute("SELECT 1 FROM kv WHERE key = 'maest_styles'").fetchone():
         cfg = maest.model.config
         kv_set(con, "maest_styles", [cfg.id2label[i] for i in range(len(cfg.id2label))])
+    con.commit()
+
+
+def _run_windows(con, pool, clap, maest, wjobs, n, device) -> None:
+    """CLAP and MAEST for n windows across each song: stored next to the middle-only
+    results (which stay), so `[build] use_windows` can be switched either way."""
+    import numpy as np
+
+    print(f"analyze: {n} windows for {len(wjobs)} songs ([analysis] windows, CLAP/MAEST on the {device.upper()};"
+          " safe to stop, it resumes)", flush=True)
+    t0, done, failed = time.time(), 0, 0
+    for tid, cx, mx, err in pool.imap_unordered(prepare_windows, wjobs, chunksize=1):
+        if err is None:
+            try:
+                W = np.stack([clap.embed(c) for c in cx]).astype(np.float16)
+                G = np.stack([maest.styles(m) for m in mx]).astype(np.float16)
+                con.execute("UPDATE features SET clap_w = ?, maest_w = ?, windows = ?, windows_err = NULL WHERE track_id = ?",
+                            (W.tobytes(), G.tobytes(), n, tid))
+            except Exception as e:
+                err = f"{type(e).__name__}: {e}"[:300]
+        if err is not None:
+            # Marked done with an error so it isn't retried every run (cleared when settings change n).
+            con.execute("UPDATE features SET windows = ?, windows_err = ? WHERE track_id = ?", (n, err, tid))
+            failed += 1
+        done += 1
+        if done % 25 == 0 or done == len(wjobs):
+            con.commit()
+            rate = done / (time.time() - t0)
+            print(f"  {done}/{len(wjobs)}  {rate:.1f} songs/s  ~{(len(wjobs) - done) / rate / 60:.0f} min left"
+                  f"  ({failed} failed)", flush=True)
     con.commit()

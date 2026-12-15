@@ -4,6 +4,19 @@
 # Edit, then run `mine build` (or `mine update`).
 
 # ---------------------------------------------------------------------------
+# Audio analysis. CLAP and MAEST (sound, styles, vibes) hear the middle 30 s of
+# each song. windows > 1 also has them hear that many 30 s windows spread over
+# songs between the two lengths (seconds), for songs whose middle isn't typical.
+# Measured on 300 songs: the middle misjudged 4 % of songs up to 6 min and 18 %
+# of longer ones. Off by default (windows = 1); `mine analyze` adds the windows,
+# [build] use_windows uses them. The middle-only results are kept either way.
+# ---------------------------------------------------------------------------
+[analysis]
+windows = 5                # default 1 (middle only)
+windows_min_length = 270   # 4.5 min and longer (default 0)
+windows_max_length = 1230  # not for mixes (default 1200)
+
+# ---------------------------------------------------------------------------
 # Automatic playlists ("~ " files in mined-playlists), refilled on every build.
 # A family that is off is not built by `update`, and its old "~ " files are
 # removed; it can still be built once with `mine build <family>` (those files
@@ -12,6 +25,8 @@
 [build]
 max_songs = 150     # upper limit per playlist; lists stop earlier where scores get weak
 skip_overlap = 0.75 # skip a playlist when this share of its songs is already in an earlier one
+use_windows = true  # use [analysis] windows where songs have them (default false)
+skip_longer_than = 1230  # seconds; longer files (hour-long mixes) stay out of generated playlists (default 0 = off)
 
 [build.vibe]        # one playlist per entry in [vibes] below (built first, never skipped)
 enabled = true

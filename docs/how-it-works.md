@@ -131,6 +131,38 @@ MAEST's input (96-band log mel spectrogram, 16 kHz) is computed in
 preprocessing settings, so the repo's custom Python code is never run.
 Models are cached in the HF folder from `config.env` (about 1.1 GB).
 
+### Optional: windows across the song
+
+The middle 30 s is usually typical of a song, but not always: an intro, a
+breakdown or a beat switch can sit there. Measured on 300 songs by hearing five
+30 s windows (at 10, 30, 50, 70 and 90 % of each song) and asking whether the
+middle is further from the rest of its own song than the song's tenth most
+similar other song is: 4 % of songs up to 6 minutes, 18 % of longer ones. In
+the same sample, 47 song-and-vibe decisions said yes on the middle where most
+of the song said no, and 20 the other way round.
+
+With `[analysis] windows = 5` (off by default), `analyze` also runs CLAP and
+MAEST on those five windows, for songs between `windows_min_length` and
+`windows_max_length` seconds, and stores them next to the middle-only results,
+which stay. With `[build] use_windows = true`, a song that has windows:
+
+- sounds like the average of its windows (CLAP half of the similarity space)
+  and has the average of their MAEST styles;
+- matches a description (vibes, `find`, seed-vibe text) with the score that at
+  least 60 % of its windows reach (3 of 5), so it has to fit most of the way
+  through;
+- shows "steady / changes some / changes a lot" and its style per window in
+  the dashboard (1 − mean similarity between windows: under 0.15, under 0.25,
+  above).
+
+Songs without windows keep the middle-only results. Cost: five 30 s reads and
+five CLAP/MAEST runs per song, once.
+
+`[build] skip_longer_than` (seconds, off by default) keeps very long files out
+of generated playlists, `radio`, `find` and `crowd`: in one library, 52 of the
+53 files over 20 minutes were whole mixes or playlists uploaded as one file.
+They stay in the dashboard.
+
 ### Reading audio
 
 Docker Desktop reads Windows drives slowly (about 37 MB/s measured), and a
