@@ -37,8 +37,10 @@ also suggests songs you don't own yet. Your music files are only ever read.
   group would save. It never changes files.
 - **Dashboard** (`dashboard -b`): one offline page about the library: totals
   and tag health, a sound map of every song (similar songs sit together; click
-  one for its ten nearest), a searchable song table, styles, moods, tempo,
-  Camelot keys, release years, ratings, storage, and links to every report.
+  one for its ten nearest), a searchable song table, each playlist's make-up
+  (tempo, energy, mood, keys, years, styles, artists, against your library),
+  styles, moods, tempo, Camelot keys, release years, ratings, storage, and links
+  to every report.
   Refreshed after every build.
 - **Smooth ordering**: every playlist is ordered so each song flows into the next
   (sound, tempo, Camelot key, loudness), with no artist twice in a row.

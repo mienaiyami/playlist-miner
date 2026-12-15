@@ -182,6 +182,34 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .folder code{font-size:13px;color:var(--fg);background:var(--chip);padding:3px 8px;border-radius:5px;user-select:all}
 .tag{font-size:12px;color:var(--mute)}
 
+/* playlists */
+.plx{display:grid;grid-template-columns:290px minmax(0,1fr);gap:36px;align-items:start}
+.pllist{position:sticky;top:96px;max-height:calc(100vh - 112px);overflow:auto;padding-right:6px}
+.pllist input{width:100%;max-width:none;min-width:0;margin-bottom:4px}
+.pllist h3{font-size:12px;color:var(--mute);margin:14px 0 2px;font-weight:600;padding-left:8px}
+.pllist button{all:unset;box-sizing:border-box;display:flex;justify-content:space-between;gap:10px;width:100%;padding:5px 8px;border-radius:6px;cursor:pointer}
+.pllist button span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pllist button span:last-child{color:var(--mute);font-size:12px;font-variant-numeric:tabular-nums}
+.pllist button:hover{background:var(--row)}.pllist button:focus-visible{outline:2px solid var(--focus)}
+.pllist button[aria-current=true]{background:var(--sel-bg)}
+.plhead h2{font-size:20px;margin:0;letter-spacing:-.015em}
+.plhead .by{color:var(--mute);margin:3px 0 0}
+.plhead .about{margin:8px 0 0;max-width:80ch}
+.plhead .acts{display:flex;gap:8px;margin:12px 0 0;flex-wrap:wrap}
+dl.figs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 36px;margin:22px 0 28px}
+dl.figs>div{border-top:1px solid var(--line);padding-top:8px;min-width:0}
+dl.figs dt{color:var(--mute);font-size:12px}
+dl.figs dd{margin:2px 0 0;font-size:15px;font-variant-numeric:tabular-nums}
+dl.figs small{display:block;color:var(--mute);font-size:12px;margin-top:1px}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px 36px;margin-bottom:28px}
+.three .rank{grid-template-columns:minmax(80px,140px) minmax(0,1fr) 44px}
+.chipf{display:inline-flex;align-items:center;gap:4px;background:var(--sel-bg);border-radius:6px;padding:3px 3px 3px 9px;font-size:13px;max-width:320px}
+.chipf span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chipf button{all:unset;cursor:pointer;display:flex;padding:2px;border-radius:4px}.chipf button:hover{background:var(--line)}
+#pltable tbody tr{cursor:pointer}#pltable tbody tr:hover{background:var(--row)}
+#pls tbody tr{cursor:pointer}#pls tbody tr:hover{background:var(--row)}
+@media (max-width:1000px){.plx,.three,dl.figs{grid-template-columns:minmax(0,1fr)}.pllist{position:static;max-height:320px}}
+
 #tip{position:fixed;z-index:20;pointer-events:none;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:12px;line-height:1.4;box-shadow:var(--shadow);max-width:320px;opacity:0;transition:opacity .12s ease-out}
 #tip.on{opacity:1}
 #tip b{font-weight:600}#tip .m{color:var(--mute)}
@@ -206,6 +234,8 @@ td.num,th.num{text-align:right;white-space:nowrap}
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
   <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24"><circle cx="7" cy="8" r="2"/><circle cx="16" cy="6" r="1.6"/><circle cx="15" cy="16" r="2.4"/><circle cx="6" cy="17" r="1.4"/></symbol>
   <symbol id="i-radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></symbol>
 </svg>
 
@@ -218,6 +248,7 @@ td.num,th.num{text-align:right;white-space:nowrap}
   <nav role="tablist" aria-label="Sections">
     <button role="tab" id="tab-overview" aria-controls="p-overview" aria-selected="true">Overview</button>
     <button role="tab" id="tab-explore" aria-controls="p-explore" aria-selected="false" tabindex="-1">Explore</button>
+    <button role="tab" id="tab-playlists" aria-controls="p-playlists" aria-selected="false" tabindex="-1">Playlists</button>
     <button role="tab" id="tab-stats" aria-controls="p-stats" aria-selected="false" tabindex="-1">Stats</button>
     <button role="tab" id="tab-reports" aria-controls="p-reports" aria-selected="false" tabindex="-1">Reports</button>
   </nav>
@@ -235,6 +266,7 @@ td.num,th.num{text-align:right;white-space:nowrap}
         <option value="none">nothing</option><option value="energy">energy</option><option value="valence">happy ↔ sad</option>
         <option value="bpm">tempo (BPM)</option><option value="year">year</option><option value="rating">your rating</option><option value="plays">plays</option>
       </select></label>
+      <span class="chipf" id="plchip" hidden></span>
       <span class="count" id="count"></span>
     </div>
     <div class="ex">
@@ -257,6 +289,7 @@ td.num,th.num{text-align:right;white-space:nowrap}
     </div>
   </section>
 
+  <section role="tabpanel" id="p-playlists" aria-labelledby="tab-playlists" hidden></section>
   <section role="tabpanel" id="p-stats" aria-labelledby="tab-stats" hidden><div class="stats" id="statsgrid"></div></section>
   <section role="tabpanel" id="p-reports" aria-labelledby="tab-reports" hidden></section>
 </main>
@@ -346,7 +379,7 @@ $("#theme").addEventListener("click", () => setTheme(THEMES[(THEMES.indexOf(docu
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => redrawAll());
 
 // ---------------------------------------------------------------- tabs
-const TABS = ["overview", "explore", "stats", "reports"];
+const TABS = ["overview", "explore", "playlists", "stats", "reports"];
 const drawn = {};
 function show(id, focus) {
   if (!TABS.includes(id)) id = "overview";
@@ -357,7 +390,7 @@ function show(id, focus) {
   }
   if (focus) $("#tab-" + id).focus();
   if (location.hash.slice(1) !== id) history.replaceState(null, "", "#" + id);
-  if (!drawn[id]) { drawn[id] = true; ({overview: drawOverview, explore: initExplore, stats: drawStats, reports: drawReports})[id](); }
+  if (!drawn[id]) { drawn[id] = true; ({overview: drawOverview, explore: initExplore, playlists: drawPlaylists, stats: drawStats, reports: drawReports})[id](); }
   else if (id === "explore") Atlas.resize();
   untip();
 }
@@ -365,13 +398,14 @@ document.querySelectorAll("[role=tab]").forEach((tab, k) => {
   tab.addEventListener("click", () => show(TABS[k]));
   tab.addEventListener("keydown", e => {
     const d = {ArrowRight: 1, ArrowLeft: -1}[e.key];
-    if (d) { e.preventDefault(); show(TABS[(k + d + 4) % 4], true); }
+    if (d) { e.preventDefault(); show(TABS[(k + d + TABS.length) % TABS.length], true); }
   });
 });
 addEventListener("hashchange", () => show(location.hash.slice(1)));
 function redrawAll() {
   if (drawn.explore) { Atlas.draw(); legend(); }
   if (drawn.stats) { $("#statsgrid").innerHTML = ""; drawStats(); }
+  if (drawn.playlists && plSel >= 0) openPlaylist(plSel);
 }
 
 // ---------------------------------------------------------------- overview
@@ -438,7 +472,7 @@ function rankRows(rows, of, filter) {
 }
 
 // ---------------------------------------------------------------- explore: filters + table
-const F = {q: "", style: "", mood: "", color: "none"};
+const F = {q: "", style: "", mood: "", color: "none", pl: -1};
 let mask = null;          // Uint8Array of matches, or null for "everything"
 let shown = [];           // song indices in table order
 let sel = -1;
@@ -446,9 +480,11 @@ const hay = Array.from({length: N}, (_, i) => `${S.artist[i]} ${S.title[i]} ${S.
 
 function computeMask() {
   const q = F.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (!q.length && !F.style && !F.mood) { mask = null; return; }
+  const pl = F.pl >= 0 ? new Set(D.playlists[F.pl].idx) : null;
+  if (!q.length && !F.style && !F.mood && !pl) { mask = null; return; }
   mask = new Uint8Array(N);
   for (let i = 0; i < N; i++) {
+    if (pl && !pl.has(i)) continue;
     if (F.style && S.style[i] !== F.style && S.parent[i] !== F.style) continue;
     if (F.mood && (S.mood[i] || "none") !== F.mood) continue;
     if (q.length && !q.every(w => hay[i].includes(w))) continue;
@@ -459,6 +495,7 @@ function filterTo(kind, value) {
   show("explore");
   F.style = kind === "style" || kind === "parent" ? value : "";
   F.mood = kind === "mood" ? value : "";
+  F.pl = kind === "playlist" ? +value : -1;
   F.q = "";
   $("#q").value = ""; $("#f-style").value = F.style; $("#f-mood").value = F.mood;
   refresh();
@@ -491,6 +528,9 @@ function refresh() {
     return d * String(x).localeCompare(String(y)) || a - b;
   });
   shown = idx; limit = 200;
+  const chip = $("#plchip");
+  chip.hidden = F.pl < 0;
+  if (F.pl >= 0) chip.innerHTML = `<span>Playlist: ${esc(D.playlists[F.pl].name)}</span><button type="button" id="plclear" aria-label="Show all songs">${icon("x")}</button>`;
   $("#count").textContent = mask ? `${n0(idx.length)} of ${n0(N)} songs match` : `${n0(N)} songs`;
   renderTable(); Atlas.draw(); legend();
 }
@@ -634,7 +674,7 @@ function legend() {
   const m = COLOR[F.color], parts = [];
   if (m) parts.push(`<span>${esc(m.a)}<span class="grad" style="background:linear-gradient(90deg,${ramp(0)},${ramp(1)})"></span>${esc(m.b)}</span>`,
     `<span><span class="sw" style="background:var(--nodata)"></span>${esc(m.none || "unknown")}</span>`);
-  else parts.push(`<span><span class="sw" style="background:var(--dot)"></span>${mask ? "matching songs" : "a song"}</span>`);
+  else parts.push(`<span><span class="sw" style="background:var(--dot)"></span>${F.pl >= 0 && !F.q && !F.style && !F.mood ? "in this playlist" : mask ? "matching songs" : "a song"}</span>`);
   if (mask) parts.push(`<span><span class="sw" style="background:var(--fade)"></span>other songs</span>`);
   if (sel >= 0) parts.push(`<span><span class="sw" style="background:var(--sel)"></span>selected</span>`,
     `<span><span class="sw" style="background:var(--nn)"></span>10 most similar</span>`);
@@ -694,6 +734,7 @@ function initExplore() {
   $("#q").addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => { F.q = e.target.value; refresh(); }, 120); });
   $("#f-style").addEventListener("change", e => { F.style = e.target.value; refresh(); });
   $("#f-mood").addEventListener("change", e => { F.mood = e.target.value; refresh(); });
+  $("#plchip").addEventListener("click", e => { if (e.target.closest("#plclear")) { F.pl = -1; refresh(); } });
   $("#colorby").addEventListener("change", e => { F.color = e.target.value; Atlas.draw(); legend(); });
   $("#songs thead").addEventListener("click", e => {
     const b = e.target.closest("[data-sort]"); if (!b) return;
@@ -901,11 +942,115 @@ function drawReports() {
       <div class="folder">${icon("folder")}<code>${esc(folder)}</code>
         <button class="btn ghost" type="button" data-copy="${esc(folder)}" data-what="the folder path">${icon("copy")}Copy</button>
         ${fileUrl ? `<a class="btn ghost" href="${esc(fileUrl)}">${icon("ext")}Open</a>` : ""}</div>
-      <p class="note">Files starting with "~ " are refilled on every build; remove the prefix to keep one as it is. Families and sizes are in settings.toml.</p>
+      <p class="note">Files starting with "~ " are refilled on every build; remove the prefix to keep one as it is. Families and sizes are in settings.toml. Click a playlist for its stats.</p>
       <table id="pls"><thead><tr><th>Playlist</th><th>Family</th><th class="num">Songs</th><th>Kind</th><th class="num">Updated</th></tr></thead>
-      <tbody>${pl.map(p => `<tr><td>${esc(p.name.includes(" - ") ? p.name.split(" - ").slice(1).join(" - ") : p.name)}</td><td>${esc(p.auto ? p.family : "")}</td>
+      <tbody>${pl.map((p, k) => `<tr data-pl="${k}" title="See this playlist's stats"><td>${esc(p.name.includes(" - ") ? p.name.split(" - ").slice(1).join(" - ") : p.name)}</td><td>${esc(p.auto ? p.family : "")}</td>
         <td class="num">${n0(p.songs)}</td><td class="mute">${p.auto ? "automatic" : p.group === "ondemand" ? "on demand" : p.group === "crowd" ? "crowd" : "kept"}</td>
         <td class="num mute">${esc(ago(p.modified))}</td></tr>`).join("")}</tbody></table></section></div>`;
+  el.onclick = e => { const r = e.target.closest("tr[data-pl]"); if (r) { show("playlists"); openPlaylist(+r.dataset.pl); } };
+}
+
+// ---------------------------------------------------------------- playlists
+const FAMILY = {
+  Sound: "Songs that sound alike: one region of the sound map, named after its main styles.",
+  Style: "Songs whose main Discogs style, heard in the audio, is this one.",
+  Mood: "The songs the mood model scores highest for this mood.",
+  Tempo: "Picked by tempo and energy for an activity.",
+  Era: "Songs from this decade, by the year tag.",
+  You: "From your listening on ListenBrainz.",
+  Radio: "Songs that sound like the seed song, which plays first.",
+  Vibe: "Matched to a description in settings.toml.",
+  Crowd: "From public playlists on this theme, plus your library's own tags and sound.",
+  Find: "Matched to a description (CLAP).",
+};
+let plSel = -1;
+const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+const quant = (a, q) => { if (!a.length) return 0; const b = [...a].sort((x, y) => x - y); return b[Math.min(b.length - 1, Math.floor(q * b.length))]; };
+// Figures for a set of songs; the library's own are the yardstick.
+function figures(idx) {
+  const bpm = idx.map(i => S.bpm[i]).filter(Boolean), years = idx.map(i => S.year[i]).filter(y => y > 1900);
+  const rated = idx.filter(i => S.rating[i]), played = idx.filter(i => S.plays[i]);
+  const minor = idx.filter(i => S.key[i] && S.key[i].endsWith("A")).length, keyed = idx.filter(i => S.key[i]).length;
+  return {
+    n: idx.length, bpm: quant(bpm, .5), bpmLo: quant(bpm, .1), bpmHi: quant(bpm, .9),
+    energy: avg(idx.map(i => S.energy[i])), happy: avg(idx.map(i => (S.valence[i] + 1) / 2)),
+    year: quant(years, .5), yearLo: quant(years, .1), yearHi: quant(years, .9), noYear: idx.length - years.length,
+    rated: rated.length, rating: avg(rated.map(i => S.rating[i])), played: played.length,
+    listens: idx.reduce((a, i) => a + S.plays[i], 0), dur: idx.reduce((a, i) => a + S.dur[i], 0),
+    minor: keyed ? minor / keyed : 0, flac: idx.filter(i => S.fmt[i] === "flac").length,
+  };
+}
+let LIBF = null;
+function drawPlaylists() {
+  const el = $("#p-playlists"), pls = D.playlists || [];
+  if (!pls.length) { el.innerHTML = `<p class="empty">No playlists yet. Run <code>mine build</code>.</p>`; return; }
+  LIBF = figures([...Array(N).keys()]);
+  el.innerHTML = `<div class="plx"><nav class="pllist" aria-label="Playlists"><input type="search" id="plq" placeholder="Filter playlists" aria-label="Filter playlists"><div id="plnav"></div></nav><div id="pldetail"></div></div>`;
+  const list = q => {
+    q = q.toLowerCase();
+    const groups = new Map();
+    pls.forEach((p, k) => {
+      if (q && !p.name.toLowerCase().includes(q)) return;
+      const g = p.auto ? p.family || "Other" : "Kept and on demand";
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(`<button type="button" data-pl="${k}" ${k === plSel ? 'aria-current="true"' : ""}><span>${esc(p.family && p.auto ? p.name.slice(p.family.length + 3) : p.name)}</span><span>${p.songs}</span></button>`);
+    });
+    $("#plnav").innerHTML = [...groups].map(([g, b]) => `<h3>${esc(g)}</h3>${b.join("")}`).join("") || `<p class="note" style="padding:8px">No playlist matches.</p>`;
+  };
+  list("");
+  $("#plq").addEventListener("input", e => list(e.target.value));
+  $("#plnav").addEventListener("click", e => { const b = e.target.closest("[data-pl]"); if (b) openPlaylist(+b.dataset.pl); });
+  if (plSel < 0) openPlaylist(0);
+}
+// "above / below your library": tol is how far off still counts as the same.
+function cmp(v, lib, tol, fmt, unit = "") {
+  if (!v || !lib) return "";
+  const d = v - lib, same = Math.abs(d) <= tol;
+  return `<small>${same ? "about the same as" : d > 0 ? "above" : "below"} your library (${fmt(lib)}${unit})</small>`;
+}
+function openPlaylist(k) {
+  if (!drawn.playlists) { show("playlists"); }
+  plSel = k;
+  document.querySelectorAll("#plnav [data-pl]").forEach(b => b.toggleAttribute("aria-current", +b.dataset.pl === k));
+  const p = D.playlists[k], idx = p.idx, f = figures(idx), L = LIBF;
+  const file = (p.auto ? "~ " : "") + p.name + ".m3u8", path = (D.folder ? D.folder.playlists + "\\" : "") + file;
+  const kind = p.auto ? "automatic, refilled on every build" : p.group === "ondemand" ? "built on demand, not refilled" : "kept, not refilled";
+  const pctTxt = (a, b) => `${n0(a)} of ${n0(b)} (${pct(a, b)}%)`;
+  const keys = countBy(idx.map(i => S.key[i])).slice(0, 3).map(([c, v]) => `${c} (${v})`).join(", ");
+  const bins = []; for (let b = 60; b < 200; b += 10) bins.push({lo: b, v: 0});
+  idx.forEach(i => { if (S.bpm[i]) bins[Math.max(0, Math.min(bins.length - 1, Math.floor((S.bpm[i] - 60) / 10)))].v++; });
+  bins.forEach((b, j) => { b.tip = `<b>${j === 0 ? "under 70" : j === bins.length - 1 ? "190+" : b.lo + "–" + (b.lo + 9)} BPM</b><br>${b.v} songs`; b.tick = b.lo % 20 === 0 ? String(b.lo) : ""; });
+  $("#pldetail").innerHTML = `
+    <div class="plhead"><h2>${esc(p.family && p.name.startsWith(p.family + " - ") ? p.name.slice(p.family.length + 3) : p.name)}</h2>
+      <p class="by">${esc(p.family || "Playlist")} · ${n0(f.n)} songs · ${Math.floor(f.dur / 3600) ? Math.floor(f.dur / 3600) + " h " : ""}${Math.round(f.dur % 3600 / 60)} min · ${kind}</p>
+      <p class="about">${esc(p.about || FAMILY[p.family] || "")}</p>
+      ${p.missing ? `<p class="note">${p.missing} entries point to files that are no longer in the library.</p>` : ""}
+      <div class="acts"><button class="btn" type="button" id="plmap">${icon("map")}Show on the map</button>
+        <button class="btn ghost" type="button" data-copy="${esc(path)}" data-what="the playlist path">${icon("copy")}Copy path</button></div></div>
+    <dl class="figs">
+      <div><dt>Tempo</dt><dd>${f.bpm ? f.bpm + " BPM" : "unknown"}</dd><small>middle 80%: ${f.bpmLo}–${f.bpmHi} BPM</small>${cmp(f.bpm, L.bpm, 4, v => v, " BPM")}</div>
+      <div><dt>Energy</dt><dd>${Math.round(100 * f.energy)}%</dd>${cmp(f.energy, L.energy, .03, v => Math.round(100 * v), "%")}</div>
+      <div><dt>Happy or sad</dt><dd>${Math.round(100 * f.happy)}% happy</dd>${cmp(f.happy, L.happy, .03, v => Math.round(100 * v), "%")}</div>
+      <div><dt>Keys</dt><dd>${Math.round(100 * f.minor)}% minor</dd><small>most common: ${esc(keys || "unknown")}</small>${cmp(f.minor, L.minor, .05, v => Math.round(100 * v), "% minor")}</div>
+      <div><dt>Release years</dt><dd>${f.year || "unknown"}</dd><small>middle 80%: ${f.yearLo}–${f.yearHi}${f.noYear ? `; ${f.noYear} without a year` : ""}</small>${cmp(f.year, L.year, 2, v => v)}</div>
+      <div><dt>Rated by you</dt><dd>${pctTxt(f.rated, f.n)}</dd><small>${f.rated ? `average ${f.rating.toFixed(1)}; library ${L.rating.toFixed(1)}` : "none rated yet"}</small></div>
+      <div><dt>Played</dt><dd>${pctTxt(f.played, f.n)}</dd><small>${n0(f.listens)} listens; library ${pct(L.played, L.n)}% played</small></div>
+      <div><dt>Song length</dt><dd>${mmss(Math.round(f.dur / Math.max(1, f.n)))} average</dd></div>
+      <div><dt>Format</dt><dd>${pct(f.flac, f.n)}% FLAC</dd><small>${n0(f.n - f.flac)} other files</small></div>
+    </dl>
+    <div class="three">
+      <section><h2>Styles</h2>${rankRows(countBy(idx.map(i => S.style[i])).slice(0, 8), f.n, "")}</section>
+      <section><h2>Moods</h2>${rankRows(countBy(idx.map(i => MOODS[S.mood[i]] || "No strong mood")), f.n, "")}</section>
+      <section><h2>Artists</h2>${rankRows(countBy(idx.map(i => S.artist[i])).slice(0, 8), f.n, "")}</section>
+    </div>
+    <section><h2>Tempo spread</h2><div class="chart" style="max-width:640px">${columns(bins, {w: 640, h: 150, label: "Songs per tempo in this playlist"})}</div></section>
+    <section style="margin-top:24px"><h2>Songs, in playlist order</h2>
+      <table id="pltable"><thead><tr><th class="num">#</th><th>Artist</th><th>Title</th><th>Style</th><th>Mood</th><th class="num">BPM</th><th>Key</th><th class="num">Energy</th><th class="num">Rating</th><th class="num">Plays</th></tr></thead>
+      <tbody>${idx.map((i, j) => `<tr data-i="${i}"><td class="num mute">${j + 1}</td><td class="clip">${esc(S.artist[i])}</td><td class="clip">${esc(S.title[i])}</td><td class="clip">${esc(S.style[i])}</td>
+        <td>${esc(MOODS[S.mood[i]] || "")}</td><td class="num">${S.bpm[i] || ""}</td><td>${esc(S.key[i])}</td><td class="num">${Math.round(100 * S.energy[i])}%</td>
+        <td class="num">${S.rating[i] || ""}</td><td class="num">${S.plays[i] || ""}</td></tr>`).join("")}</tbody></table></section>`;
+  $("#plmap").onclick = () => filterTo("playlist", k);
+  $("#pltable").onclick = e => { const r = e.target.closest("tr[data-i]"); if (r) { show("explore"); select(+r.dataset.i, true); } };
 }
 
 // ---------------------------------------------------------------- start

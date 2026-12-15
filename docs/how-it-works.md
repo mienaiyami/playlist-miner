@@ -400,6 +400,13 @@ draws its charts with plain SVG and canvas. Tabs:
   songs closest to it in the similarity space (the same EffNet + CLAP space
   `radio` uses). The map can be coloured by energy, happy/sad, tempo, year,
   rating or plays, each as a single-hue scale. Songs without a value are grey.
+- **Playlists**: every playlist in the output folder, read back from its
+  file, with what it was built from (a vibe's description or seeds, or its
+  family) and its make-up: median tempo and the middle 80 %, energy, happy
+  share, minor keys, release years, how many you rated or played, each next
+  to the library's own figure; its styles, moods and artists; a tempo
+  histogram; and its songs in playlist order. "Show on the map" filters
+  Explore to the playlist.
 - **Stats**: styles as a two-level tree, a mood map (happy/sad across,
   calm/energetic up), tempo histogram, Camelot key wheel, release years,
   ratings and plays, storage by format and the FLAC check, playlists per

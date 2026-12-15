@@ -21,6 +21,11 @@ largest styles.
 
 ![Dashboard, Overview tab](img/dashboard-overview.png)
 
+**Playlists.** Any playlist's make-up next to the library's: tempo, energy,
+mood, keys, years, ratings and plays, then its styles, moods, artists and songs.
+
+![Dashboard, Playlists tab: a seed vibe's stats](img/dashboard-playlists.png)
+
 **Stats.** Styles as a two-level tree, and a mood map (sad to happy across,
 calm to energetic up):
 

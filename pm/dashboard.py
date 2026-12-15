@@ -16,6 +16,7 @@ stays stable; it is recomputed only when over 10 % of songs are unmapped or on
 from __future__ import annotations
 
 import json
+import os
 import time
 from collections import Counter
 from pathlib import Path
@@ -24,7 +25,7 @@ import numpy as np
 
 from . import recommend, storage
 from .build import MANIFEST, leaf, load
-from .common import APP, DATA, OUT, REPORTS, db, host, kv_get, mark_output
+from .common import APP, DATA, LIBRARY, OUT, PL_BASE, REPORTS, db, host, kv_get, mark_output
 
 TEMPLATE = Path(__file__).with_name("dashboard.html")
 PAGE = DATA / "dashboard.html"
@@ -128,7 +129,13 @@ def _camelot(key: str, scale: str) -> str:
     return f"{c[0]}{'B' if c[1] == 'major' else 'A'}" if c else ""
 
 
-def _playlists() -> list[dict]:
+def _playlists(lib, con) -> list[dict]:
+    """Every playlist this tool wrote, with its songs as indices into the
+    dashboard's song arrays (in playlist order) and what it was built from."""
+    from . import settings as S
+
+    vibes = S.load()["vibes"]
+    by_path = {r["path"]: r["id"] for r in con.execute("SELECT id, path FROM tracks")}
     m = json.loads(MANIFEST.read_text("utf-8")) if MANIFEST.exists() else {}
     out = []
     for group, files in m.items():
@@ -137,9 +144,30 @@ def _playlists() -> list[dict]:
             if not p.exists():
                 continue
             name = p.stem[2:] if p.stem.startswith("~ ") else p.stem
-            n = sum(1 for line in p.read_text("utf-8").splitlines() if line.strip() and not line.startswith("#"))
-            out.append(dict(name=name, family=name.split(" - ", 1)[0], auto=p.stem.startswith("~ "), songs=n,
-                            group=group, modified=int(p.stat().st_mtime)))
+            idx, missing = [], 0
+            for line in p.read_text("utf-8").splitlines():
+                if not line.strip() or line.startswith("#"):
+                    continue
+                try:
+                    rel = Path(os.path.normpath(PL_BASE / line.strip().replace("\\", "/"))).relative_to(LIBRARY).as_posix()
+                except ValueError:
+                    missing += 1
+                    continue
+                i = lib.canon.get(by_path.get(rel, -1))
+                if i is None:
+                    missing += 1
+                else:
+                    idx.append(i)
+            family, _, rest = name.partition(" - ")
+            v = vibes.get(rest) if family == "Vibe" else None
+            about = ""
+            if isinstance(v, str):
+                about = f'Matched to "{v}"'
+            elif isinstance(v, dict):
+                about = (f"Your songs rated {v.get('min_rating', 8)}+ by {', '.join(v.get('seeds', []))}, plus the songs that fit them"
+                         + (f'; steered by "{v["text"]}"' if v.get("text") else ""))
+            out.append(dict(name=name, family=family if rest else "", auto=p.stem.startswith("~ "), songs=len(idx) + missing,
+                            missing=missing, idx=idx, about=about, group=group, modified=int(p.stat().st_mtime)))
     return sorted(out, key=lambda x: (not x["auto"], x["family"], x["name"].lower()))
 
 
@@ -223,13 +251,8 @@ def gather(remap: bool = False) -> dict:
     st = storage.flac_items(con)
     store = recommend.load_store()
     top_recs = sorted(store.values(), key=recommend.score, reverse=True)[:12]
-    playlists = _playlists()
-    in_auto = set()
-    for pl in playlists:
-        if pl["auto"]:
-            p = OUT / f"~ {pl['name']}.m3u8"
-            if p.exists():
-                in_auto.update(line.strip() for line in p.read_text("utf-8").splitlines() if line.strip())
+    playlists = _playlists(lib, con)
+    in_auto = {i for pl in playlists if pl["auto"] for i in pl["idx"]}
     return dict(
         generated=int(time.time()),
         last_build=kv_get(con, "last_build", None),
