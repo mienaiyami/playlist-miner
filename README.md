@@ -1,16 +1,20 @@
 # playlist-miner
 
-**Playlists from your own music library, built by listening to it.**
+**A local companion for your music library: it listens to every song, builds
+playlists, finds music you're missing, and maps what you have.**
 
-playlist-miner analyses every song in a local music folder with audio AI models
-(sound, style, mood, tempo, key), keeps the results in a small local database, and
-writes ready-to-play `.m3u8` playlists: grouped by how songs sound, by style and
-mood, from a plain-English description, or from public playlists on a theme. It
-also suggests songs you don't own yet. Your music files are only ever read.
+playlist-miner analyses each song in a music folder with audio AI models
+(sound, style, mood, tempo, key), adds what your listening history and other
+people's public playlists say about it, and turns that into plain `.m3u8`
+playlists any player can open, a list of songs worth getting, and an offline
+dashboard of the whole library. No media server is needed, nothing leaves the
+machine except a few metadata lookups, and your music files are only ever read.
 
-![A crowd run and a find run in the terminal](docs/img/terminal.png)
+![Dashboard: sound map of the library with one song and its closest matches](docs/img/dashboard-explore.png)
 
-## What it makes
+## What it does
+
+### Playlists
 
 - **Sound groups** covering the whole library: every song lands in a group of
   songs that sound alike (e.g. "Indie Rock + Indie Pop (relaxed)"), and groups
@@ -22,36 +26,47 @@ also suggests songs you don't own yet. Your music files are only ever read.
   ("Late Night Drive" = "dark retro synthwave with pulsing analog synthesizers")
   becomes a playlist. A vibe can also start from songs: your top-rated Gorillaz
   and Tame Impala plus the songs that fit them as a group.
-- **You choose what gets built**: families, sizes and thresholds live in
-  `settings.toml`; each playlist keeps only songs that score well, up to 150.
 - **`find "sad piano for late night"`**: a playlist from a description, offline.
 - **`radio "song"`**: songs that sound like one song.
 - **`crowd "anime"`**: public playlists on a theme (Deezer, ListenBrainz) used as
   votes, judged by their content rather than their titles, combined with your
   library's own tags, styles and sound, so niche songs no public list has get in.
-- **"Try these"**: songs you don't own, ranked from songs you rated or play
-  often and from crowd themes, with MusicBrainz IDs and links to find them.
-  Focus it on a theme, artist or song: `recommend "dreamy shoegaze"`.
-- **Storage report**: which FLACs could become MP3 to save space: FLACs made
-  from a lossy source (spectrum check) and low-rated ones, with the space each
-  group would save. It never changes files.
-- **Dashboard** (`dashboard -b`): one offline page about the library: totals
-  and tag health, a sound map of every song (similar songs sit together; click
-  one for its ten nearest), a searchable song table, each playlist's make-up
-  (tempo, energy, mood, keys, years, styles, artists, against your library),
-  styles, moods, tempo, Camelot keys, release years, ratings, storage, and links
-  to every report.
-  Refreshed after every build.
 - **Smooth ordering**: every playlist is ordered so each song flows into the next
   (sound, tempo, Camelot key, loudness), with no artist twice in a row.
+- **You choose what gets built**: families, sizes and thresholds live in
+  `settings.toml`; each playlist keeps only songs that score well, up to 150.
+  Automatic playlists are refilled on every build; keep one by renaming it.
 
 Playlists use relative paths, so they keep working on a phone or another PC
 that syncs the same folder (tested with foobar2000 and Poweramp).
 
-![Dashboard: sound map of the library with one song and its closest matches](docs/img/dashboard-explore.png)
+### Discover
+
+- **"Try these"**: songs you don't own, ranked from songs you rated or play
+  often (ListenBrainz co-listening) and from crowd themes, with MusicBrainz IDs
+  and links to find them. Focus it on a theme, artist or song:
+  `recommend "dreamy shoegaze"`.
+
+### Explore
+
+- **Dashboard** (`dashboard -b`, refreshed after every build): one offline page
+  about the library: totals and tag health, a sound map of every song (similar
+  songs sit together; click one for its ten nearest and how it changes through
+  the song), a searchable song table, each playlist's make-up (tempo, energy,
+  mood, keys, years, styles, artists, against your library), styles, moods,
+  tempo, Camelot keys, release years, ratings, storage, and links to every
+  report.
+- **Storage report**: which FLACs could become MP3 to save space: FLACs made
+  from a lossy source (spectrum check) and low-rated ones, with the space each
+  group would save. It never changes files.
+
+![A crowd run and a find run in the terminal](docs/img/terminal.png)
 
 More in [the screenshots page](docs/screenshots.md): every dashboard tab, the
 "try these", crowd, build and storage reports, and dark mode.
+
+Status: a personal project, used daily on a library of ~4,800 songs. Runs on
+Windows, Linux and macOS through Docker; the GPU path needs an NVIDIA card.
 
 ## Requirements
 
@@ -196,22 +211,23 @@ its sound map out afresh (otherwise new songs are added to the existing layout).
    - From the central 30 s of the same audio (GPU when available): **CLAP**
      (`laion/larger_clap_general`), which embeds audio and text in one space so
      a description can be compared with songs, and **MAEST**, a Discogs-trained
-     audio transformer, for 519 finer styles.
-4. *(merged into analyze: there used to be a separate pass for CLAP/MAEST)*
-5. **build**: similarity combines the EffNet and CLAP embeddings. k-means
+     audio transformer, for 519 finer styles. Optionally (`[analysis] windows`)
+     also from several 30 s windows across longer songs, whose middle isn't
+     always typical.
+4. **build**: similarity combines the EffNet and CLAP embeddings. k-means
    (seeded with the previous build, so groups stay stable) gives the Sound
    groups; MAEST + MusicBrainz tags give Style; the mood heads give Mood and
    Tempo; CLAP text prompts give Vibe. Each playlist is ordered by a greedy
    nearest-neighbour chain refined with 2-opt over sound, tempo (half/double
    aware), Camelot key and loudness.
-6. **find / radio / crowd / recommend**: CLAP text search; nearest songs to a
+5. **find / radio / crowd / recommend**: CLAP text search; nearest songs to a
    seed; theme playlists scored on public-playlist votes (each playlist weighted
    by how on-theme its content is, re-posted copies counted once), theme tags,
    MAEST styles, CLAP fit and ratings; and suggestions from ListenBrainz
    co-listening of songs you rated or play often (optionally only those that
    match a description or sound like an artist/song, with each suggestion's
    MusicBrainz tags checked against the theme).
-7. **storage**: the average spectrum of three slices per FLAC reveals a lossy
+6. **storage**: the average spectrum of three slices per FLAC reveals a lossy
    source (a sharp cut-off into silence where real recordings fade out);
    combined with ratings into convert/keep groups. Report only.
 

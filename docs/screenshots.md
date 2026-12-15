@@ -1,16 +1,17 @@
 # Screenshots
 
-Pages from a real library of about 4,500 songs. File paths and folders are
+Pages from a real library of about 4,800 songs. File paths and folders are
 replaced; song and playlist names are real. Every page works offline in light
 and dark (it follows the system, or use the toggle at the top right).
 
 ## Dashboard (`mine dashboard -b`)
 
 **Explore.** The sound map puts every song next to the songs that sound like
-it, coloured here by energy. Clicking a song shows its details and the ten
+it, coloured here by energy. Clicking a song shows its details, how it changes
+through the song (for songs analysed in windows) and the ten
 songs closest to it. The table below the map shares its filter.
 
-![Dashboard, Explore tab: sound map coloured by energy with one song selected](img/dashboard-explore.png)
+![Dashboard, Explore tab: sound map coloured by energy with one song selected, its closest matches and how it changes through the song](img/dashboard-explore.png)
 
 The same view in dark mode, filtered to Electronic:
 
