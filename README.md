@@ -10,7 +10,10 @@ playlists any player can open, a list of songs worth getting, and an offline
 dashboard of the whole library. No media server is needed, nothing leaves the
 machine except a few metadata lookups, and your music files are only ever read.
 
-![Dashboard: sound map of the library with one song and its closest matches](docs/img/dashboard-explore.png)
+![Dashboard: sound map of the library with one song and its closest matches](docs/img/dashboard-explore-dark.png)
+
+**[See all screenshots](docs/screenshots.md)**: every dashboard tab, the
+reports and the "try these" list, in light and dark.
 
 ## What it does
 
@@ -61,9 +64,6 @@ that syncs the same folder (tested with foobar2000 and Poweramp).
   group would save. It never changes files.
 
 ![A crowd run and a find run in the terminal](docs/img/terminal.png)
-
-More in [the screenshots page](docs/screenshots.md): every dashboard tab, the
-"try these", crowd, build and storage reports, and dark mode.
 
 Status: a personal project, used daily on a library of ~4,800 songs. Runs on
 Windows, Linux and macOS through Docker; the GPU path needs an NVIDIA card.

@@ -7,15 +7,15 @@ and dark (it follows the system, or use the toggle at the top right).
 ## Dashboard (`mine dashboard -b`)
 
 **Explore.** The sound map puts every song next to the songs that sound like
-it, coloured here by energy. Clicking a song shows its details, how it changes
+it, coloured here by energy (dark mode). Clicking a song shows its details, how it changes
 through the song (for songs analysed in windows) and the ten
 songs closest to it. The table below the map shares its filter.
 
-![Dashboard, Explore tab: sound map coloured by energy with one song selected, its closest matches and how it changes through the song](img/dashboard-explore.png)
+![Dashboard, Explore tab in dark mode: sound map coloured by energy with one song selected, its closest matches and how it changes through the song](img/dashboard-explore-dark.png)
 
-The same view in dark mode, filtered to Electronic:
+The same view in light mode, filtered to Electronic:
 
-![Dashboard, Explore tab in dark mode, filtered to one style](img/dashboard-explore-dark.png)
+![Dashboard, Explore tab in light mode, filtered to one style](img/dashboard-explore.png)
 
 **Overview.** Totals, tag and analysis coverage, recently changed files and the
 largest styles.
@@ -25,7 +25,7 @@ largest styles.
 **Playlists.** Any playlist's make-up next to the library's: tempo, energy,
 mood, keys, years, ratings and plays, then its styles, moods, artists and songs.
 
-![Dashboard, Playlists tab: a seed vibe's stats](img/dashboard-playlists.png)
+![Dashboard, Playlists tab: a vibe's make-up against the library](img/dashboard-playlists.png)
 
 **Stats.** Styles as a two-level tree, and a mood map (sad to happy across,
 calm to energetic up):
