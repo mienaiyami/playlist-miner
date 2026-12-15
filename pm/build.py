@@ -517,17 +517,76 @@ def text_scores(lib: Lib, query: str) -> np.ndarray:
     return zscore(s)
 
 
-def gen_vibes(lib: Lib, cfg: dict, max_songs: int, vibes: dict) -> list[Playlist]:
-    """One playlist per entry in settings.toml [vibes] ("Name" = "description"),
-    matched by CLAP; songs at least `threshold` standard deviations above average."""
-    if lib.C is None:
-        return gen_themes(lib)
+def seed_songs(lib: Lib, seeds: list[str], min_rating: float) -> list[int]:
+    """Songs for a seed vibe: "Artist - Title" picks one song; a plain name picks
+    every song with that artist credited (features included) rated min_rating+."""
     out = []
-    for name, prompt in vibes.items():
-        z = text_scores(lib, prompt)
+    for s in seeds:
+        if " - " in s:
+            i = find_seed(lib, s)
+            if i is not None:
+                out.append(i)
+            continue
+        k = f" {norm(s)} "
+        out += [i for i in range(lib.n) if k in f" {norm(lib.artist[i])} " and lib.rating[i] >= min_rating]
+    return list(dict.fromkeys(out))
+
+
+def seed_scores(lib: Lib, seeds: list[int], text: str = "") -> np.ndarray:
+    """How well each song fits a set of seeds, as z-scores. Sound alone puts a
+    mixed seed set next to polished pop, so four signals are blended:
+    sound (mean of the three closest seeds), the seeds' average style profile,
+    shared MusicBrainz tags (songs without tags count as average) and, when
+    given, a CLAP match to a text description."""
+    snd = zscore(np.sort(lib.E @ lib.E[seeds].T, axis=1)[:, -min(3, len(seeds)):].mean(1))
+    g = lib.G / (np.linalg.norm(lib.G, axis=1, keepdims=True) + 1e-9)
+    centre = g[seeds].mean(0)
+    sty = zscore(g @ (centre / (np.linalg.norm(centre) + 1e-9)))
+    want = Counter()
+    for i in seeds:
+        want.update(lib.tags[i])
+    total = sum(want.values()) or 1.0
+    aff = np.array([sum(want.get(t, 0) * w for t, w in d.items()) / (total * sum(d.values())) if d else np.nan
+                    for d in lib.tags])
+    tags = zscore(np.nan_to_num(aff, nan=np.nanmedian(aff) if np.isfinite(aff).any() else 0.0))
+    if text and lib.C is not None:
+        return zscore(0.4 * snd + 0.2 * sty + 0.15 * tags + 0.25 * text_scores(lib, text))
+    return zscore(0.5 * snd + 0.3 * sty + 0.2 * tags)
+
+
+def gen_vibes(lib: Lib, cfg: dict, max_songs: int, vibes: dict) -> list[Playlist]:
+    """One playlist per entry in settings.toml [vibes].
+
+    "Name" = "description": matched by CLAP; songs at least `threshold`
+    standard deviations above average.
+    [vibes."Name"] with seeds = [artists or "Artist - Title"]: those songs
+    (artists: only ones rated min_rating+) plus the songs that fit them best as
+    a group (seed_scores; optional `text` steers it), at least `threshold` (1.5)
+    standard deviations above average. The seeds always stay in; songs rated
+    1-4 never get in.
+    """
+    out = []
+    for name, v in vibes.items():
+        if isinstance(v, dict):
+            seeds = seed_songs(lib, list(v.get("seeds", [])), float(v.get("min_rating", 8)))
+            if not seeds:
+                print(f"vibe {name}: no songs match the seeds (check names and min_rating)")
+                continue
+            z = seed_scores(lib, seeds, str(v.get("text", "")))
+            z[np.nan_to_num(lib.rating, nan=10) <= 4] = -np.inf  # songs you rated 1-4: a real "no"
+            own = set(seeds)
+            near = [i for i in np.argsort(-z) if z[i] >= float(v.get("threshold", 1.5)) and i not in own]
+            idx = (seeds + cap_artists(lib, near, int(v.get("per_artist", 3))))[:max_songs]
+            out.append(Playlist(f"Vibe - {name}", idx, note=f"{len(seeds)} seeds; " + ", ".join(top_artists(lib, idx[len(seeds):], 3))))
+            continue
+        if lib.C is None:
+            continue
+        z = text_scores(lib, v)
         idx = cap_artists(lib, [i for i in np.argsort(-z) if z[i] >= cfg["threshold"]], 4)[:max_songs]
         if len(idx) >= cfg["min_songs"]:
             out.append(Playlist(f"Vibe - {name}", idx))
+    if lib.C is None and not out:
+        return gen_themes(lib)
     return out
 
 

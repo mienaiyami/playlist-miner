@@ -67,6 +67,12 @@ cache_days = 7      # re-use fetched playlists for this long; older copies are s
 # Vibes: Name = "description of the music". Matched to songs by CLAP, which was
 # trained on audio captions: describe instruments, production, mood and tempo
 # ("hazy reverb-soaked guitars and soft distant vocals") rather than a one-word label.
+#
+# Seed vibes, after the plain ones: [vibes."Name"] with seeds = artists or
+# "Artist - Title". An artist brings its songs you rated min_rating (default 8) or
+# higher; the playlist is those songs plus the ones that fit them best as a group
+# (sound, style profile, shared tags). Optional: text = a description that steers
+# the match (as above), threshold (1.5, higher = closer matches only), per_artist (3).
 # ---------------------------------------------------------------------------
 [vibes]
 "Dreamy" = "dreamy shoegaze and dream pop with hazy reverb-soaked guitars and soft distant vocals"
@@ -79,3 +85,8 @@ cache_days = 7      # re-use fetched playlists for this long; older copies are s
 "Dance Floor" = "upbeat electronic dance music with a four-on-the-floor kick and catchy synth hooks"
 "Anime Energy" = "fast energetic japanese rock with bright guitars, powerful vocals and a big chorus"
 "Sleep" = "very quiet calm ambient soundscape with soft pads and slow piano, for sleeping"
+
+[vibes."Gorillaz x Tame Impala"]
+seeds = ["Gorillaz", "Tame Impala"]
+min_rating = 8
+text = "psychedelic indie rock and alternative hip hop with groovy bass, hazy vocals and retro synthesizers"

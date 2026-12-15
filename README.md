@@ -20,7 +20,8 @@ also suggests songs you don't own yet. Your music files are only ever read.
   request.
 - **Vibes from your own words**: each entry under `[vibes]` in `settings.toml`
   ("Late Night Drive" = "dark retro synthwave with pulsing analog synthesizers")
-  becomes a playlist.
+  becomes a playlist. A vibe can also start from songs: your top-rated Gorillaz
+  and Tame Impala plus the songs that fit them as a group.
 - **You choose what gets built**: families, sizes and thresholds live in
   `settings.toml`; each playlist keeps only songs that score well, up to 150.
 - **`find "sad piano for late night"`**: a playlist from a description, offline.
@@ -145,7 +146,7 @@ Each part of the tool has its own section; missing keys fall back to defaults.
 | `[build.<family>]` | `enabled` and the family's own knobs, e.g. `[build.sound] groups = 15`, `[build.style] max = 12`, `[build.mood] moods = [...]`, `[build.era] enabled = false` |
 | `[build.crowd]` | `themes` refreshed as `~ Crowd - <theme>` on every build (off by default) |
 | `[crowd]` | public playlists per source, playlist size, `cache_days` for fetched web data |
-| `[vibes]` | `"Name" = "description"`: one Vibe playlist each. Describe instruments, production and mood; CLAP was trained on audio captions. |
+| `[vibes]` | `"Name" = "description"`: one Vibe playlist each. Describe instruments, production and mood; CLAP was trained on audio captions. Or a seed vibe from artists or songs: `[vibes."Name"]` with `seeds = ["Gorillaz", "Tame Impala"]`, `min_rating = 8` (an artist brings its songs you rated that high) and an optional `text` to steer it. |
 
 Edit it, then run `mine build` (or `mine update`).
 
